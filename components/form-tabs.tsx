@@ -1,16 +1,15 @@
 import Link from "next/link";
 
-// Переключатель режимов под формой скачивания (как на проде):
-// «Обычная форма» — главная (/), «По ссылке» — внутренняя страница (/download-link/).
-// Активный пункт — кнопка, неактивный — ссылка.
-export default function FormTabs({ active }: { active: "main" | "link" }) {
+// Активный пункт — текстовая плашка, неактивный — ссылка.
+export default function FormTabs({ active }: { active: "main" | "link" | "audio" }) {
   const tabs = [
     { key: "main" as const, label: "Обычная форма", href: "/" },
     { key: "link" as const, label: "По ссылке", href: "/download-link/" },
+    { key: "audio" as const, label: "Только звук", href: "/audio/" },
   ];
 
   return (
-    <div className="mt-3 flex justify-center gap-2">
+    <div className="mt-3 flex flex-wrap justify-center gap-2">
       {tabs.map((tab) =>
         tab.key === active ? (
           <span

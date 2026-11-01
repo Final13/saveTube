@@ -17,8 +17,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
-    // Архив старого кода — не линтим
+    // Архив старого кода и локальные scratch-каталоги — не линтим
     "old/**",
+    ".tmp-*/**",
   ]),
 ]);
 

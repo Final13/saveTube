@@ -6,6 +6,6 @@ export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3
 );
 
 export const SITE_DESCRIPTION =
-  "Бесплатный онлайн-загрузчик для скачивания видео с RuTube. Сохраняйте ролики в MP4, MP3, Full HD и 4K без регистрации и программ.";
+  "Бесплатный онлайн-загрузчик видео с RuTube в MP4, Full HD и 4K. Скачивание звука в M4A и MP3 по подписке, без установки программ.";
 
 export const SUPPORT_EMAIL = "s@save-tube.ru";

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import { cookies } from "next/headers";
+import Script from "next/script";
 import Header from "@/components/header";
 import Footer from "@/components/footer";
 import Metrika from "@/components/metrika";
@@ -91,12 +92,10 @@ export default async function RootLayout({
       className={`${inter.variable} h-full antialiased ${serverTheme}`.trim()}
       suppressHydrationWarning
     >
-      {/* Инлайн-скрипт против FOUC: ставит класс dark/light на <html> до рендера body */}
-      <script
-        dangerouslySetInnerHTML={{
-          __html: `(function(){try{var m=document.cookie.match(new RegExp("(^| )theme=([^;]+)"));var s=m?decodeURIComponent(m[2]):null;var r;if(!s||s==="system"){r=window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"}else{r=s}var h=document.documentElement;h.classList.remove("light","dark");h.classList.add(r)}catch(e){}})();`,
-        }}
-      />
+      <head>
+        {/* Скрипт против FOUC: beforeInteractive загружает его в <head> до рендера body */}
+        <Script src="/theme.js" strategy="beforeInteractive" />
+      </head>
       <body className="flex min-h-full flex-col font-sans">
         <ThemeProvider defaultResolvedTheme={serverResolvedTheme}>
           <Header initialLoggedIn={loggedIn} initialTheme={serverResolvedTheme} />

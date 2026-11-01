@@ -36,15 +36,20 @@ function ensureSettingsSchema(): Promise<void> {
 
 /** Текущий платёжный провайдер. Без БД — T-Bank (поведение по умолчанию). */
 export async function getPaymentProvider(): Promise<PaymentProvider> {
-  await ensureSettingsSchema();
-  const db = getMysqlClient();
-  if (!db) return DEFAULT_PROVIDER;
+  try {
+    await ensureSettingsSchema();
+    const db = getMysqlClient();
+    if (!db) return DEFAULT_PROVIDER;
 
-  const rows = (await db.query(`SELECT setting_value FROM ${settingsTable()} WHERE setting_key = ? LIMIT 1`, [
-    PROVIDER_KEY,
-  ])) as Array<{ setting_value: string | null }>;
-  const value = rows[0]?.setting_value;
-  return value === "yookassa" ? "yookassa" : "tbank";
+    const rows = (await db.query(
+      `SELECT setting_value FROM ${settingsTable()} WHERE setting_key = ? LIMIT 1`,
+      [PROVIDER_KEY],
+    )) as Array<{ setting_value: string | null }>;
+    const value = rows[0]?.setting_value;
+    return value === "yookassa" ? "yookassa" : "tbank";
+  } catch {
+    return DEFAULT_PROVIDER;
+  }
 }
 
 export async function setPaymentProvider(provider: PaymentProvider): Promise<void> {
