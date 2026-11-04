@@ -4,6 +4,8 @@
   "functions": {
     "app/api/get-video-info/route.ts": { "maxDuration": 60 },
     "app/api/get-segments/route.ts": { "maxDuration": 60 },
+    "app/api/get-playlist-info/route.ts": { "maxDuration": 60 },
+    "app/api/get-playlist-video/route.ts": { "maxDuration": 60 },
     "app/api/proxy/route.ts": { "maxDuration": 60 }
   }
 }

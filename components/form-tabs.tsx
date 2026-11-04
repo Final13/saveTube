@@ -1,11 +1,16 @@
 import Link from "next/link";
 
 // Активный пункт — текстовая плашка, неактивный — ссылка.
-export default function FormTabs({ active }: { active: "main" | "link" | "audio" }) {
+export default function FormTabs({
+  active,
+}: {
+  active: "main" | "link" | "audio" | "playlist";
+}) {
   const tabs = [
     { key: "main" as const, label: "Обычная форма", href: "/" },
     { key: "link" as const, label: "По ссылке", href: "/download-link/" },
     { key: "audio" as const, label: "Только звук", href: "/audio/" },
+    { key: "playlist" as const, label: "Плейлист", href: "/playlist/" },
   ];
 
   return (

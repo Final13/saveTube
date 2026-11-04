@@ -5,4 +5,4 @@
 - Статика: `public/` симлинкуется в `/var/www/save-tube/data/www/save-tube.ru` — отдаёт nginx; остальное — proxy на `127.0.0.1:3000`.
 - `script_stop` в ssh-action@v1 удалён — в скрипте `set -e` явно. Секреты: `SSH_PRIVATE_KEY` (ed25519, `~/.ssh/savetube_deploy_ed25519`), `ENV_FILE` (продовый .env; REDIS_URL локальный).
 - **После инцидента 2026-09-10:** в `ENV_FILE` старый пароль MySQL, пока владелец не обновит секрет — деплой откатит креды и уронит сайт.
-- Дамп БД в ТГ: `.github/workflows/backup.yml` (см. AGENTS.md «Бэкапы БД»).
+- Дамп БД в ТГ: `.github/workflows/backup.yml` (см. `docs/backups.md`).

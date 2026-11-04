@@ -260,6 +260,8 @@ export default function PremiumModal({
             )}
             <input
               type="email"
+              name="email"
+              autoComplete="email"
               value={email}
               onChange={(e) => {
                 setEmail(e.target.value);
@@ -372,6 +374,8 @@ export default function PremiumModal({
             </p>
             <input
               type="email"
+              name="email"
+              autoComplete="email"
               value={checkEmail}
               onChange={(e) => {
                 setCheckEmail(e.target.value);

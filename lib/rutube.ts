@@ -227,6 +227,122 @@ async function parseMasterPlaylist(masterUrl: string): Promise<VideoQuality[]> {
   );
 }
 
+export interface PlaylistVideo {
+  id: string;
+  title: string;
+  description: string;
+  author: string;
+  thumbnail: string;
+  duration: number; // секунды — в playlist API, в отличие от /api/video, уже секунды
+  views: number;
+  videoUrl: string;
+  publishedAt: string;
+  available: boolean;
+}
+
+export interface PlaylistInfo {
+  id: number;
+  title: string;
+  description: string;
+  author: string;
+  thumbnail: string;
+  videosCount: number;
+  totalViews: number;
+  videos: PlaylistVideo[];
+}
+
+/** Извлекает числовой id плейлиста из /plst/{id}/ или из pl_id в ссылке на ролик. */
+export function parseRutubePlaylistUrl(raw: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    return null;
+  }
+  if (!isRutubeHost(url.hostname)) return null;
+  const pathId = url.pathname.match(/^\/plst\/(\d+)\/?$/)?.[1];
+  const queryId = url.searchParams.get("pl_id") ?? "";
+  const playlistId = pathId ?? queryId;
+  return playlistId && /^\d+$/.test(playlistId) ? playlistId : null;
+}
+
+const MAX_PLAYLIST_PAGES = 50;
+
+/** Публичные метаданные плейлиста и все его ролики (20 штук на страницу). */
+export async function getPlaylistInfo(playlistId: string): Promise<PlaylistInfo> {
+  const metadata = await fetchJson(`https://rutube.ru/api/playlist/custom/${playlistId}/?format=json`);
+  const videos: PlaylistVideo[] = [];
+  let page = 1;
+  let declaredPages: number | null = null;
+
+  for (;;) {
+    const data = await fetchJson(
+      `https://rutube.ru/api/playlist/custom/${playlistId}/videos?page=${page}&format=json`,
+    );
+    if (!Array.isArray(data?.results)) {
+      throw new RutubeApiError("RuTube вернул некорректный список видео.", false);
+    }
+    if (declaredPages === null) {
+      const parsed = Number(data.num_pages);
+      declaredPages = Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : null;
+    }
+    if ((declaredPages ?? page) > MAX_PLAYLIST_PAGES) {
+      throw new RutubeApiError("В плейлисте больше 1000 видео — такой объём не поддерживается.", false);
+    }
+
+    for (const item of data.results) {
+      const id = typeof item?.id === "string" ? item.id : "";
+      const validId = /^[a-f0-9]{32}$/.test(id);
+      videos.push({
+        id,
+        title: String(item?.title ?? "Видео"),
+        description: String(item?.description ?? ""),
+        author: String(item?.author?.name ?? "Неизвестный автор"),
+        thumbnail: String(item?.thumbnail_url ?? ""),
+        duration: Math.max(0, Math.round(Number(item?.duration) || 0)),
+        views: Math.max(0, Math.round(Number(item?.hits) || 0)),
+        videoUrl: validId ? `https://rutube.ru/video/${id}/` : "",
+        publishedAt: String(item?.publication_ts ?? item?.created_ts ?? ""),
+        available:
+          validId && !item?.is_hidden && !item?.is_deleted && !item?.is_locked && !item?.is_paid,
+      });
+    }
+
+    const hasNext = data.has_next === true || (declaredPages !== null && page < declaredPages);
+    if (!hasNext || data.results.length === 0) break;
+    if (page >= MAX_PLAYLIST_PAGES) {
+      throw new RutubeApiError("В плейлисте больше 1000 видео — такой объём не поддерживается.", false);
+    }
+    page += 1;
+  }
+
+  return {
+    id: Number(metadata?.id ?? playlistId),
+    title: String(metadata?.title ?? "Плейлист"),
+    description: String(metadata?.description ?? ""),
+    author: String(videos[0]?.author ?? "Неизвестный автор"),
+    thumbnail: String(metadata?.thumbnail_url ?? videos[0]?.thumbnail ?? ""),
+    videosCount: Math.max(videos.length, Math.round(Number(metadata?.videos_count) || 0)),
+    totalViews: Math.max(0, Math.round(Number(metadata?.total_views) || 0)),
+    videos,
+  };
+}
+
+/** Ближайшее качество не выше запрошенного; если таких нет — минимальное доступное. */
+export function selectPlaylistQuality(
+  qualities: VideoQuality[],
+  requestedQuality: number,
+): VideoQuality | null {
+  const sorted = [...qualities].sort(
+    (a, b) => parseInt(b.qualityLabel, 10) - parseInt(a.qualityLabel, 10),
+  );
+  return (
+    sorted.find((quality) => parseInt(quality.qualityLabel, 10) <= requestedQuality) ??
+    sorted.at(-1) ??
+    null
+  );
+}
+
 export interface SegmentsInfo {
   segments: string[]; // абсолютные URL сегментов
 }

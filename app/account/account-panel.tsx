@@ -94,13 +94,20 @@ export default function AccountPanel() {
   }, [load]);
 
   async function handleLogout() {
+    setError("");
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
+      const response = await fetch("/api/auth/logout", { method: "POST" });
+      if (!response.ok) throw new Error("logout failed");
+      window.dispatchEvent(new Event("savetube-logout"));
+      try {
+        localStorage.setItem("savetube-auth-logout", String(Date.now()));
+      } catch {}
+      setData(null);
+      setAuthed(false);
+      window.location.reload();
     } catch {
-      // даже при ошибке сети локально считаем, что вышли
+      setError("Не удалось выйти. Проверьте соединение и попробуйте ещё раз.");
     }
-    setData(null);
-    setAuthed(false);
   }
 
   async function handleUnlink() {

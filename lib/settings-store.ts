@@ -34,8 +34,9 @@ function ensureSettingsSchema(): Promise<void> {
   return schemaPromise;
 }
 
-/** Текущий платёжный провайдер. Без БД — T-Bank (поведение по умолчанию). */
-export async function getPaymentProvider(): Promise<PaymentProvider> {
+const PROVIDER_READ_TIMEOUT_MS = 3_000;
+
+async function readPaymentProvider(): Promise<PaymentProvider> {
   try {
     await ensureSettingsSchema();
     const db = getMysqlClient();
@@ -49,6 +50,21 @@ export async function getPaymentProvider(): Promise<PaymentProvider> {
     return value === "yookassa" ? "yookassa" : "tbank";
   } catch {
     return DEFAULT_PROVIDER;
+  }
+}
+
+/** Текущий платёжный провайдер. Без БД или при её зависании — T-Bank по умолчанию. */
+export async function getPaymentProvider(): Promise<PaymentProvider> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<PaymentProvider>((resolve) => {
+    timer = setTimeout(() => resolve(DEFAULT_PROVIDER), PROVIDER_READ_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([readPaymentProvider(), timeout]);
+  } catch {
+    return DEFAULT_PROVIDER;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
