@@ -15,7 +15,6 @@ import {
   Square,
   X,
 } from "lucide-react";
-import AuthModal from "@/components/auth-modal";
 import PremiumModal from "@/components/premium-modal";
 import {
   downloadSegments,
@@ -100,10 +99,8 @@ export default function PlaylistDownloadForm({
   const threadsRef = useRef(MIN_THREADS);
   const [premium, setPremium] = useState(false);
   const [premiumEmail, setPremiumEmail] = useState("");
-  const [authenticated, setAuthenticated] = useState(Boolean(sessionEmail));
   const [premiumOpen, setPremiumOpen] = useState(false);
   const [premiumScreen, setPremiumScreen] = useState<PremiumScreen>("default");
-  const [authOpen, setAuthOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -111,7 +108,6 @@ export default function PlaylistDownloadForm({
     const clearPremium = () => {
       if (cancelled) return;
       accessRevision += 1;
-      setAuthenticated(false);
       setPremium(false);
       setPremiumEmail("");
       abortRef.current?.abort();
@@ -141,7 +137,6 @@ export default function PlaylistDownloadForm({
         authEmail = String(data?.email ?? "");
       } catch {}
       if (cancelled || revision !== accessRevision) return;
-      setAuthenticated(Boolean(authEmail));
       if (!authEmail) {
         clearPremium();
         return;
@@ -196,10 +191,6 @@ export default function PlaylistDownloadForm({
   );
 
   const openPremium = () => {
-    if (!authenticated) {
-      setAuthOpen(true);
-      return;
-    }
     setPremiumScreen("default");
     setPremiumOpen(true);
   };
@@ -634,19 +625,19 @@ export default function PlaylistDownloadForm({
                       </span>
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-start gap-3">
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs text-zinc-500 dark:text-zinc-400">Видео {index + 1}</p>
+                          <h3 className="mt-0.5 whitespace-pre-line font-semibold">{video.title}</h3>
+                        </div>
                         <input
                           type="checkbox"
                           checked={selected.has(key)}
                           onChange={() => toggleVideo(key)}
                           disabled={!video.available || batchRunning}
                           aria-label={`Выбрать видео «${video.title}»`}
-                          className="size-6 shrink-0 accent-sky-600"
+                          className="ml-auto size-6 shrink-0 accent-green-600"
                         />
-                        <div className="min-w-0">
-                          <p className="text-xs text-zinc-500 dark:text-zinc-400">Видео {index + 1}</p>
-                          <h3 className="mt-0.5 whitespace-pre-line font-semibold">{video.title}</h3>
-                        </div>
                       </div>
                       <p className="mt-2 text-sm text-zinc-500 dark:text-zinc-400">
                         {video.author} · {video.views.toLocaleString("ru-RU")} просмотров
@@ -662,30 +653,10 @@ export default function PlaylistDownloadForm({
                         </details>
                       )}
                       <div className="mt-3 flex flex-wrap items-center gap-3">
-                        {!video.available ? (
+                        {!video.available && (
                           <span className="text-sm text-zinc-500 dark:text-zinc-400">
                             Видео недоступно для скачивания
                           </span>
-                        ) : !premium ? (
-                          <button
-                            onClick={openPremium}
-                            className="flex items-center gap-2 rounded-lg bg-orange-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-orange-600"
-                          >
-                            <Lock className="size-4" /> Разблокировать
-                          </button>
-                        ) : (
-                          <button
-                            onClick={() => startDownload([key])}
-                            disabled={batchRunning}
-                            className="flex items-center gap-2 rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-sky-700 disabled:opacity-60"
-                          >
-                            {state.status === "preparing" || state.status === "downloading" ? (
-                              <Loader2 className="size-4 animate-spin" />
-                            ) : (
-                              <Download className="size-4" />
-                            )}
-                            {state.status === "done" ? "Скачать снова" : "Скачать"}
-                          </button>
                         )}
                         {video.videoUrl && (
                           <a
@@ -731,14 +702,6 @@ export default function PlaylistDownloadForm({
         </div>
       )}
 
-      <AuthModal
-        open={authOpen}
-        onClose={() => setAuthOpen(false)}
-        onSuccess={() => {
-          setAuthenticated(true);
-          router.refresh();
-        }}
-      />
       <PremiumModal
         key={`${premiumOpen}-${premiumScreen}`}
         open={premiumOpen}

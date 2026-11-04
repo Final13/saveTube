@@ -10,7 +10,7 @@ export default function FormTabs({
     { key: "main" as const, label: "Обычная форма", href: "/" },
     { key: "link" as const, label: "По ссылке", href: "/download-link/" },
     { key: "audio" as const, label: "Только звук", href: "/audio/" },
-    { key: "playlist" as const, label: "Плейлист", href: "/playlist/" },
+    { key: "playlist" as const, label: "Скачать плейлист", href: "/playlist/" },
   ];
 
   return (
