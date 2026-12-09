@@ -4,7 +4,7 @@ import { ProxyAgent, fetch as undiciFetch } from "undici";
 // Все эндпоинты проверены на живом видео (см. AGENTS.md):
 //   метаданные  — https://rutube.ru/api/video/{id}/
 //   плейлисты   — https://rutube.ru/api/play/options/{id}/?no_404=true&referer&pver=v2&client=wdp&mq=all&av1=1
-//                 (без mq=all&av1=1 master урезан до 1080p; так было в старом бэке) -> video_balancer.default
+//                 (без mq=all&av1=1 master урезан до 1080p) -> video_balancer.default ?? video_balancer.m3u8
 //   сегменты    — media m3u8 содержит ОТНОСИТЕЛЬНЫЕ пути *.ts
 // CDN RuTube НЕ отдаёт Access-Control-Allow-Origin, поэтому сегменты качаются через app/api/proxy.
 //
@@ -165,7 +165,8 @@ export async function getVideoInfo(videoId: string): Promise<VideoInfo> {
     ),
   ]);
 
-  const masterUrl: string | undefined = playOptions?.video_balancer?.default;
+  const masterUrl: string | undefined =
+    playOptions?.video_balancer?.default ?? playOptions?.video_balancer?.m3u8;
   if (!masterUrl) {
     throw new RutubeApiError(
       "Видео недоступно для скачивания (возможно, оно скрыто или удалено).",
@@ -177,7 +178,7 @@ export async function getVideoInfo(videoId: string): Promise<VideoInfo> {
     title: videoData?.title ?? "Видео",
     author: videoData?.author?.name ?? "Неизвестный автор",
     thumbnail: videoData?.thumbnail_url ?? "",
-    duration: Math.round((videoData?.duration ?? 0) / 1000),
+    duration: Math.max(0, Math.round(Number(videoData?.duration) || 0)),
   };
 
   const qualities = await parseMasterPlaylist(masterUrl);
