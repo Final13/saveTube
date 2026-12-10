@@ -74,7 +74,7 @@ Next.js 16 + React 19, App Router, Tailwind v4, lucide-react, алиас `@/`. �
 
 ## РСЯ
 
-`components/rsy-banner.tsx`: блоки `R-A-{NEXT_PUBLIC_RSY_ID}-{4..8}`, ротация 30с, крестик после 5с, скрыт <830px, партнёр 14782353. Контейнер — `w-full` без overflow/max-width, крестик `-top-8 right-0`. **Скрытие — только `invisible`, не `hidden`** (Яндекс не рендерит: `CONTAINER_IS_HIDDEN`). **Крестик — destroy + очистка контейнера** (креативы RTB сами ставят `visibility:visible`). Ротация: после закрытия продолжается, на скрытой вкладке — пауза. **Премиум без рекламы:** layout считает `hideAds` (email из сессии/cookie `user_email` → `hasActiveSubscription`, серверно; без MySQL — показывается), футер баннер не рендерит. ТЕСТ: показ — после старта скачивания (`ADS_AFTER_DOWNLOAD_ONLY`, событие `savetube-download-started`).
+`components/rsy-banner.tsx`: desktop `R-A-{NEXT_PUBLIC_RSY_ID}-{9..11}`, mobile ≤768px `{12..14}`, партнёр 14782353. Схема как rutster: у блоков свои контейнеры, ротация 30с, рендер только активного после 450мс, до 3 попыток для пустого. Крестик после 5с: destroy + очистка всех блоков, возврат панели через 20с; на скрытой вкладке — пауза. Наружный контейнер — `w-full` без overflow/max-width, скрытие только `invisible`/transform (НЕ `display:none`: `CONTAINER_IS_HIDDEN`); неактивные блоки скрыты до своей очереди. Крестик `-top-8 right-0`. **Премиум без рекламы:** layout считает `hideAds` (email из сессии/cookie `user_email` → `hasActiveSubscription`, серверно; без MySQL — показывается), футер баннер не рендерит. ТЕСТ: показ — после старта скачивания (`ADS_AFTER_DOWNLOAD_ONLY`, событие `savetube-download-started`).
 
 ## Админка метрик (/admin)
 
