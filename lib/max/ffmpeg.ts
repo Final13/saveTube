@@ -172,7 +172,8 @@ export async function downloadVideoToMp4(input: {
     } catch (error) {
       lastError = error;
       await rm(partialPath, { force: true });
-      if (signal.aborted || error instanceof Error && error.name === "MaxFileTooLargeError") break;
+      if (signal.aborted || (error instanceof Error && error.name === "MaxFileTooLargeError"))
+        break;
     }
   }
   throw lastError instanceof Error ? lastError : new Error("Не удалось собрать видео.");
@@ -215,6 +216,7 @@ export async function ensureMaxSpool(config: MaxBotConfig): Promise<void> {
 }
 
 export async function hasMaxSpoolCapacity(config: MaxBotConfig): Promise<boolean> {
+  await ensureMaxSpool(config);
   const entries = await readdir(config.spoolDir, { withFileTypes: true });
   let used = 0;
   for (const entry of entries) {

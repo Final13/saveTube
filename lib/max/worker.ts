@@ -15,7 +15,9 @@ import {
   editMaxJobMessage,
   friendlyMaxJobError,
   handleMaxUpdate,
+  maxProcessingText,
   maxProgressText,
+  maxSendingText,
   prepareMaxJob,
   MaxAccessError,
 } from "@/lib/max/bot";
@@ -47,6 +49,7 @@ import {
   type MaxJobPatch,
   type MaxJobStatus,
 } from "@/lib/max/job-store";
+import { estimateMaxProcessingTime, type MaxProcessingEstimate } from "@/lib/max/estimate";
 import { ensureMaxBotSchema, requireMaxDb } from "@/lib/max/schema";
 import { uploadMaxVideoResumable } from "@/lib/max/upload";
 import {
@@ -57,6 +60,17 @@ import {
 } from "@/lib/max/update-store";
 
 const execFileAsync = promisify(execFile);
+const processingMessageMinutes = new Map<string, number>();
+const processingEstimates = new Map<string, Promise<MaxProcessingEstimate>>();
+
+function processingEstimateFor(job: MaxJob): Promise<MaxProcessingEstimate> {
+  let estimate = processingEstimates.get(job.id);
+  if (!estimate) {
+    estimate = estimateMaxProcessingTime(job);
+    processingEstimates.set(job.id, estimate);
+  }
+  return estimate;
+}
 
 class ProgressReporter {
   private phase: "download" | "upload" | "process" | "send" = "download";
@@ -67,7 +81,15 @@ class ProgressReporter {
   private timer: ReturnType<typeof setInterval>;
 
   constructor(private job: MaxJob) {
-    this.timer = setInterval(() => this.publish(false), 2000);
+    this.timer = setInterval(() => this.publish(), 2000);
+  }
+
+  setJob(job: MaxJob): void {
+    if (["queued", "downloading", "uploading", "completed", "send_unknown"].includes(job.status)) {
+      processingMessageMinutes.delete(job.id);
+      processingEstimates.delete(job.id);
+    }
+    this.job = job;
   }
 
   set(phase: "download" | "upload" | "process" | "send", ratio: number): void {
@@ -76,34 +98,51 @@ class ProgressReporter {
   }
 
   private snapshot(): { percent: number; label: string } {
-    if (this.phase === "upload") return { percent: 90 + this.ratio * 9, label: "Загрузка в MAX" };
-    if (this.phase === "process") return { percent: 99, label: "MAX обрабатывает видео" };
-    if (this.phase === "send") return { percent: 99, label: "Отправка видео в чат" };
-    return { percent: this.ratio * 90, label: "Скачивание и сборка MP4" };
+    if (this.phase === "upload") return { percent: this.ratio * 100, label: "Загрузка в MAX" };
+    if (this.phase === "process") return { percent: 100, label: "MAX обрабатывает видео" };
+    if (this.phase === "send") return { percent: 100, label: "Отправка видео в чат" };
+    return { percent: this.ratio * 100, label: "Скачивание и сборка MP4" };
   }
 
-  private publish(force: boolean): void {
+  private publish(): void {
     if (this.stopped) return;
+    const phase = this.phase;
+    const job = this.job;
     const { percent, label } = this.snapshot();
     const rounded = Math.round(percent);
-    const key = `${label}:${rounded}`;
-    if (!force && key === this.lastPublished) return;
+    const waitingMinutes =
+      phase === "process"
+        ? Math.max(0, Math.floor((Date.now() - (job.processingStartedAt ?? Date.now())) / 60_000))
+        : null;
+    const key = `${label}:${rounded}:${waitingMinutes ?? ""}`;
+    if (key === this.lastPublished) return;
+    if (phase === "process" && processingMessageMinutes.get(job.id) === waitingMinutes) return;
     this.lastPublished = key;
-    const job = this.job;
+    if (phase === "process" && waitingMinutes !== null) {
+      processingMessageMinutes.set(job.id, waitingMinutes);
+    }
+    const estimatePromise = phase === "process" ? processingEstimateFor(job) : null;
     this.chain = this.chain.then(async () => {
+      const estimate = estimatePromise ? await estimatePromise : undefined;
+      const text =
+        phase === "process"
+          ? maxProcessingText(job, waitingMinutes ?? 0, estimate)
+          : phase === "send"
+            ? maxSendingText(job)
+            : maxProgressText(job, label, rounded);
       await updateMaxJob(job.id, { progress: rounded }, job.leaseOwner ?? undefined).catch(
         (error) => {
           console.error(`MAX progress save failed for ${job.id}:`, error);
         },
       );
-      await editMaxJobMessage(job, maxProgressText(job, label, rounded), [
+      await editMaxJobMessage(job, text, [
         [{ type: "callback", text: "Отменить", payload: `c:${job.id}` }],
       ]);
     });
   }
 
   async flush(): Promise<void> {
-    this.publish(true);
+    this.publish();
     await this.chain;
   }
 
@@ -166,15 +205,20 @@ async function runClaimedJob(
   const setStage = async (status: MaxJobStatus, progress: number, patch: MaxJobPatch = {}) => {
     await updateMaxJob(job.id, { ...patch, status, progress }, owner);
     job = { ...job, ...patch, status, progress };
+    reporter.setJob(job);
     stage = status;
   };
 
   const sendReadyVideo = async (): Promise<void> => {
     if (!job.uploadToken) throw new Error("MAX upload token is missing");
     await assertMaxJobAccess(job);
-    reporter.set("send", 1);
+    if (!job.processingStartedAt) {
+      await setStage("ready_to_send", 100, { processingStartedAt: Date.now() });
+    }
+    const alreadyWaiting = job.lastError === "MAX ещё обрабатывает видео.";
+    reporter.set(alreadyWaiting ? "process" : "send", 1);
     await reporter.flush();
-    await setStage("sending", 99);
+    await setStage("sending", 100);
     try {
       await sendMaxVideo(
         job.maxUserId,
@@ -187,8 +231,18 @@ async function runClaimedJob(
         throw controller.signal.reason;
       }
       if (error instanceof MaxApiError && error.code === "attachment.not.ready") {
-        if (job.attempts >= 20) throw error;
-        await setStage("ready_to_send", 99, {
+        const maxProcessingAttempts = Math.max(20, Math.ceil(config.jobTimeoutMs / 30_000));
+        if (job.attempts >= maxProcessingAttempts) {
+          await setStage("ready_to_send", 100, {
+            lastError: "MAX не завершил обработку видео вовремя.",
+          });
+          const timeoutError = new Error(
+            "MAX обрабатывает видео дольше обычного. Нажмите «Повторить» через несколько минут — скачивать ролик заново не потребуется.",
+          );
+          timeoutError.name = "MaxAttachmentTimeoutError";
+          throw timeoutError;
+        }
+        await setStage("ready_to_send", 100, {
           availableAt: Date.now() + 30_000,
           lastError: "MAX ещё обрабатывает видео.",
         });
@@ -198,7 +252,7 @@ async function runClaimedJob(
         return;
       }
       if (error instanceof MaxNetworkError) {
-        await setStage("send_unknown", 99, {
+        await setStage("send_unknown", 100, {
           lastError: "Не удалось подтвердить отправку видео.",
         });
         await releaseMaxJob(job.id, owner).catch(() => {});
@@ -246,6 +300,7 @@ async function runClaimedJob(
         uploadToken: null,
         uploadOffset: 0,
         uploadCheckpointValid: false,
+        processingStartedAt: null,
         lastError: null,
       });
       reporter.set("download", 0);
@@ -257,8 +312,9 @@ async function runClaimedJob(
         signal: controller.signal,
         onProgress: (ratio) => reporter.set("download", ratio),
       });
+      reporter.set("download", 1);
       await reporter.flush();
-      await setStage("uploading", 90, {
+      await setStage("uploading", 0, {
         filePath: result.filePath,
         fileSize: result.fileSize,
         durationSec: result.durationSec ?? job.durationSec,
@@ -313,8 +369,14 @@ async function runClaimedJob(
         },
         onProgress: (ratio) => reporter.set("upload", ratio),
       });
+      reporter.set("upload", 1);
       await reporter.flush();
-      await setStage("ready_to_send", 99, { uploadToken: token, attempts: 0, lastError: null });
+      await setStage("ready_to_send", 100, {
+        uploadToken: token,
+        attempts: 0,
+        processingStartedAt: job.processingStartedAt ?? Date.now(),
+        lastError: null,
+      });
     }
 
     if (stage === "ready_to_send") await sendReadyVideo();
@@ -327,6 +389,8 @@ async function runClaimedJob(
       await reporter.stop();
       const current = await getMaxJob(job.id).catch(() => null);
       if (current?.status === "cancelled") {
+        processingMessageMinutes.delete(job.id);
+        processingEstimates.delete(job.id);
         await editMaxJobMessage(current, `${current.title ?? "Видео"}\n\nЗадача отменена.`, [
           [{ type: "callback", text: "Повторить", payload: `r:${current.id}` }],
         ]);
@@ -334,7 +398,7 @@ async function runClaimedJob(
       return;
     }
     if (stage === "sending") {
-      await setStage("send_unknown", 99, {
+      await setStage("send_unknown", 100, {
         lastError: "Не удалось подтвердить результат отправки.",
       });
       await releaseMaxJob(job.id, owner).catch(() => {});
@@ -365,8 +429,11 @@ async function runClaimedJob(
       maxAttempts: stage === "new" ? 5 : 3,
     });
     await reporter.stop();
-    if (outcome === "failed") await notifyFailedJob(job, error);
-    else if (job.messageId) {
+    if (outcome === "failed") {
+      processingMessageMinutes.delete(job.id);
+      processingEstimates.delete(job.id);
+      await notifyFailedJob(job, error);
+    } else if (job.messageId) {
       await editMaxJobMessage(
         job,
         `${job.title ?? "Видео"}\n\nВременная ошибка, повторяю автоматически…`,
@@ -419,6 +486,8 @@ export async function runMaxBotWorker(): Promise<void> {
 
   const controls = {
     cancelJob(jobId: string) {
+      processingMessageMinutes.delete(jobId);
+      processingEstimates.delete(jobId);
       active.get(jobId)?.abort(new MaxCancelledError());
     },
     cancelUserJobs(maxUserId: string) {

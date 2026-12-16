@@ -3,13 +3,9 @@ import { hasActiveSubscription } from "@/lib/payments-store";
 import { RATES } from "@/lib/rates";
 import { getVideoInfo, parseRutubeUrl, RutubeApiError } from "@/lib/rutube";
 import { SITE_URL } from "@/lib/site";
-import {
-  answerMaxCallback,
-  editMaxMessage,
-  sendMaxMessage,
-  type MaxButton,
-} from "@/lib/max/api";
+import { answerMaxCallback, editMaxMessage, sendMaxMessage, type MaxButton } from "@/lib/max/api";
 import { getMaxBotConfig } from "@/lib/max/config";
+import type { MaxProcessingEstimate } from "@/lib/max/estimate";
 import {
   createMaxLinkTicket,
   findMaxIdentity,
@@ -110,7 +106,9 @@ async function handleStart(maxUserId: string, chatId: string): Promise<void> {
     ].join("\n\n"),
     ...(access.active
       ? {}
-      : { attachments: [{ type: "inline_keyboard" as const, payload: { buttons: [payButton()] } }] }),
+      : {
+          attachments: [{ type: "inline_keyboard" as const, payload: { buttons: [payButton()] } }],
+        }),
   });
 }
 
@@ -130,7 +128,9 @@ export async function assertMaxJobAccess(job: MaxJob): Promise<void> {
     throw new MaxAccessError("Аккаунт MAX отвязан. Выполните /start и привяжите его заново.");
   }
   if (!(await hasActiveSubscription(user.email))) {
-    throw new MaxAccessError("Подписка закончилась. Продлите её на сайте SaveTube и повторите задачу.");
+    throw new MaxAccessError(
+      "Подписка закончилась. Продлите её на сайте SaveTube и повторите задачу.",
+    );
   }
 }
 
@@ -206,9 +206,7 @@ export async function editMaxJobMessage(
   try {
     await editMaxMessage(job.messageId, {
       text: text.slice(0, 4000),
-      attachments: buttons
-        ? [{ type: "inline_keyboard", payload: { buttons } }]
-        : [],
+      attachments: buttons ? [{ type: "inline_keyboard", payload: { buttons } }] : [],
       notify: false,
     });
   } catch (error) {
@@ -220,6 +218,44 @@ export function maxProgressText(job: MaxJob, phase: string, percent: number): st
   const normalized = Math.max(0, Math.min(100, Math.round(percent)));
   const filled = Math.floor(normalized / 10);
   return `${job.title ?? "Видео RuTube"}\n\n${phase}\n[${"█".repeat(filled)}${"░".repeat(10 - filled)}] ${normalized}%`;
+}
+
+function maxUploadedStages(job: MaxJob): string {
+  const size = job.fileSize === null ? "" : ` — ${Math.round(job.fileSize / 1_000_000)} МБ`;
+  return `Скачивание и сборка MP4: 100%\nЗагрузка в MAX: 100%${size}`;
+}
+
+function maxMinutesText(minutes: number): string {
+  if (minutes < 1) return "меньше минуты";
+  const value = Math.floor(minutes);
+  const lastTwo = value % 100;
+  if (lastTwo >= 11 && lastTwo <= 14) return `${value} минут`;
+  if (value % 10 === 1) return `${value} минуту`;
+  if (value % 10 >= 2 && value % 10 <= 4) return `${value} минуты`;
+  return `${value} минут`;
+}
+
+function maxRemainingText(waitingMinutes: number, estimate?: MaxProcessingEstimate): string | null {
+  if (!estimate) return null;
+  const fromMinutes = Math.max(0, Math.floor(estimate.fromMinutes - waitingMinutes));
+  const toMinutes = Math.max(0, Math.ceil(estimate.toMinutes - waitingMinutes));
+  if (toMinutes === 0) return "Обработка занимает больше времени, чем ожидалось.";
+  if (fromMinutes === 0) return `Ориентировочно: ещё до ${maxMinutesText(toMinutes)}`;
+  if (fromMinutes === toMinutes) return `Ориентировочно: ещё ${maxMinutesText(toMinutes)}`;
+  return `Ориентировочно: ещё ${fromMinutes}–${maxMinutesText(toMinutes)}`;
+}
+
+export function maxProcessingText(
+  job: MaxJob,
+  waitingMinutes: number,
+  estimate?: MaxProcessingEstimate,
+): string {
+  const remaining = maxRemainingText(waitingMinutes, estimate);
+  return `${job.title ?? "Видео RuTube"}\n\n${maxUploadedStages(job)}\n\nMAX обрабатывает видео…\nОжидание: ${maxMinutesText(waitingMinutes)}${remaining ? `\n${remaining}` : ""}\nПроцент этой стадии MAX не предоставляет.`;
+}
+
+export function maxSendingText(job: MaxJob): string {
+  return `${job.title ?? "Видео RuTube"}\n\n${maxUploadedStages(job)}\n\nОтправка видео в чат…`;
 }
 
 export async function prepareMaxJob(job: MaxJob): Promise<void> {
@@ -244,15 +280,19 @@ export async function prepareMaxJob(job: MaxJob): Promise<void> {
       .join("\n\n"),
     attachments: [{ type: "inline_keyboard", payload: { buttons } }],
   });
-  await updateMaxJob(job.id, {
-    title: info.metadata.title,
-    durationSec: info.metadata.duration,
-    qualities: info.qualities,
-    status: "awaiting_quality",
-    messageId,
-    attempts: 0,
-    lastError: null,
-  }, job.leaseOwner ?? undefined);
+  await updateMaxJob(
+    job.id,
+    {
+      title: info.metadata.title,
+      durationSec: info.metadata.duration,
+      qualities: info.qualities,
+      status: "awaiting_quality",
+      messageId,
+      attempts: 0,
+      lastError: null,
+    },
+    job.leaseOwner ?? undefined,
+  );
   if (job.leaseOwner) {
     await releaseMaxJob(job.id, job.leaseOwner).catch((error) => {
       console.error(`MAX job release failed for ${job.id}:`, error);
@@ -260,10 +300,7 @@ export async function prepareMaxJob(job: MaxJob): Promise<void> {
   }
 }
 
-async function handleCallback(
-  update: MaxInboxUpdate,
-  controls: MaxWorkerControls,
-): Promise<void> {
+async function handleCallback(update: MaxInboxUpdate, controls: MaxWorkerControls): Promise<void> {
   const context = parseMaxUpdate(update.payload);
   if (!context.callbackId) {
     await completeMaxUpdate(update.key, update.leaseOwner);
@@ -287,8 +324,15 @@ async function handleCallback(
     if (action === "c") {
       const cancelled = await cancelMaxJobAndCompleteUpdate(update, job.id);
       if (cancelled) controls.cancelJob(job.id);
-      await answerMaxCallback(context.callbackId, cancelled ? "Задача отменена." : "Задача уже завершена.");
-      await editMaxJobMessage(job, `${job.title ?? "Видео"}\n\nЗадача отменена.`, retryButton(job.id));
+      await answerMaxCallback(
+        context.callbackId,
+        cancelled ? "Задача отменена." : "Задача уже завершена.",
+      );
+      await editMaxJobMessage(
+        job,
+        `${job.title ?? "Видео"}\n\nЗадача отменена.`,
+        retryButton(job.id),
+      );
       return;
     }
 
@@ -296,7 +340,11 @@ async function handleCallback(
     if (action === "r") {
       await retryMaxJobAndCompleteUpdate(update, job);
       await answerMaxCallback(context.callbackId, "Повторяю задачу.");
-      await editMaxJobMessage(job, `${job.title ?? "Видео"}\n\nЗадача поставлена в очередь.`, cancelButton(job.id));
+      await editMaxJobMessage(
+        job,
+        `${job.title ?? "Видео"}\n\nЗадача поставлена в очередь.`,
+        cancelButton(job.id),
+      );
       return;
     }
 
@@ -305,7 +353,10 @@ async function handleCallback(
       throw new MaxJobActionError("Это качество больше недоступно. Отправьте ссылку заново.");
     }
     await selectMaxQualityAndCompleteUpdate(update, job.id, qualityIndex);
-    await answerMaxCallback(context.callbackId, `Выбрано ${job.qualities[qualityIndex].qualityLabel}.`);
+    await answerMaxCallback(
+      context.callbackId,
+      `Выбрано ${job.qualities[qualityIndex].qualityLabel}.`,
+    );
     await editMaxJobMessage(
       job,
       maxProgressText(job, "Ожидание в очереди", 0),
@@ -376,6 +427,11 @@ export async function handleMaxUpdate(
 
 export function friendlyMaxJobError(error: unknown): string {
   if (error instanceof MaxAccessError || error instanceof RutubeApiError) return error.message;
-  if (error instanceof Error && error.name === "MaxFileTooLargeError") return error.message;
+  if (
+    error instanceof Error &&
+    (error.name === "MaxFileTooLargeError" || error.name === "MaxAttachmentTimeoutError")
+  ) {
+    return error.message;
+  }
   return "Не удалось обработать видео. Попробуйте повторить или выбрать другое качество.";
 }

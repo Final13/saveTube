@@ -88,6 +88,7 @@ export function ensureMaxBotSchema(): Promise<void> {
           upload_checkpoint_valid TINYINT(1) NOT NULL DEFAULT 0,
           attempts INT UNSIGNED NOT NULL DEFAULT 0,
           available_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+          processing_started_at DATETIME(3) NULL,
           lease_owner CHAR(36) NULL,
           lease_until DATETIME(3) NULL,
           last_error TEXT NULL,
@@ -112,6 +113,22 @@ export function ensureMaxBotSchema(): Promise<void> {
           await db.query(
             `ALTER TABLE ${tables.jobs}
              ADD COLUMN upload_checkpoint_valid TINYINT(1) NOT NULL DEFAULT 0 AFTER upload_offset`,
+          );
+        } catch (error) {
+          if ((error as { errno?: number }).errno !== 1060) throw error;
+        }
+      }
+      const processingColumn = (await db.query(
+        `SELECT 1 FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = 'processing_started_at'
+         LIMIT 1`,
+        [tables.jobs],
+      )) as unknown[];
+      if (!processingColumn.length) {
+        try {
+          await db.query(
+            `ALTER TABLE ${tables.jobs}
+             ADD COLUMN processing_started_at DATETIME(3) NULL AFTER available_at`,
           );
         } catch (error) {
           if ((error as { errno?: number }).errno !== 1060) throw error;

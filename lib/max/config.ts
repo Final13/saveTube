@@ -60,7 +60,10 @@ export function getMaxBotConfig() {
     maxBytes,
     spoolDir: path.resolve(
       /*turbopackIgnore: true*/
-      process.env.MAX_BOT_SPOOL_DIR?.trim() || path.join(process.cwd(), ".tmp-max-bot"),
+      process.env.MAX_BOT_SPOOL_DIR?.trim() ||
+        (process.env.NODE_ENV === "production"
+          ? "/var/www/save-tube/data/max-bot-spool"
+          : path.join(process.cwd(), ".tmp-max-bot")),
     ),
     spoolQuotaBytes: integerEnv(
       "MAX_BOT_SPOOL_QUOTA_BYTES",

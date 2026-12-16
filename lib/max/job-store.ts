@@ -40,6 +40,7 @@ export interface MaxJob {
   attempts: number;
   lastError: string | null;
   leaseOwner: string | null;
+  processingStartedAt: number | null;
   createdAt: number;
 }
 
@@ -49,6 +50,7 @@ const JOB_SELECT = `id, max_user_id, chat_id, app_user_id, video_id, source_url,
   duration_sec, qualities_json, selected_quality, status, progress, message_id, file_path,
   file_size, upload_url, upload_token, upload_offset, upload_checkpoint_valid,
   attempts, last_error, lease_owner,
+  UNIX_TIMESTAMP(processing_started_at) * 1000 AS processing_started_ms,
   UNIX_TIMESTAMP(created_at) * 1000 AS created_ms`;
 
 function parseJob(row: Record<string, unknown>): MaxJob {
@@ -80,6 +82,8 @@ function parseJob(row: Record<string, unknown>): MaxJob {
     attempts: Number(row.attempts),
     lastError: row.last_error ? String(row.last_error) : null,
     leaseOwner: row.lease_owner ? String(row.lease_owner) : null,
+    processingStartedAt:
+      row.processing_started_ms === null ? null : Number(row.processing_started_ms),
     createdAt: Number(row.created_ms),
   };
 }
@@ -210,6 +214,7 @@ export interface MaxJobPatch {
   uploadCheckpointValid?: boolean;
   attempts?: number;
   availableAt?: number;
+  processingStartedAt?: number | null;
   lastError?: string | null;
   completedAt?: number | null;
 }
@@ -242,6 +247,10 @@ export async function updateMaxJob(id: string, patch: MaxJobPatch, owner?: strin
   if (patch.availableAt !== undefined) {
     assignments.push("available_at = FROM_UNIXTIME(? / 1000)");
     values.push(patch.availableAt);
+  }
+  if (patch.processingStartedAt !== undefined) {
+    assignments.push("processing_started_at = FROM_UNIXTIME(? / 1000)");
+    values.push(patch.processingStartedAt);
   }
   if (patch.completedAt !== undefined) {
     assignments.push("completed_at = FROM_UNIXTIME(? / 1000)");
@@ -293,7 +302,7 @@ export async function selectMaxQualityAndCompleteUpdate(
     .query(
       `UPDATE ${tables.jobs} SET status = 'queued', selected_quality = ?, progress = 0,
        attempts = 0, available_at = NOW(3), lease_owner = NULL, lease_until = NULL,
-       last_error = NULL, completed_at = NULL
+       processing_started_at = NULL, last_error = NULL, completed_at = NULL
        WHERE id = ? AND status = 'awaiting_quality'`,
       [qualityIndex, jobId],
     )
@@ -346,12 +355,14 @@ export async function retryMaxJobAndCompleteUpdate(
     : job.selectedQuality !== null
       ? "queued"
       : "new";
+  const resetProcessingStartedAt =
+    nextStatus === "ready_to_send" ? "" : ", processing_started_at = NULL";
   await requireMaxDb()
     .transaction()
     .query(
       `UPDATE ${tables.jobs} SET status = ?, progress = 0, attempts = 0,
        available_at = NOW(3), lease_owner = NULL, lease_until = NULL,
-       last_error = NULL, completed_at = NULL
+       last_error = NULL, completed_at = NULL${resetProcessingStartedAt}
        WHERE id = ? AND status IN ('failed', 'cancelled', 'send_unknown')`,
       [nextStatus, job.id],
     )
