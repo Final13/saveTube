@@ -5,6 +5,7 @@ import {
   getMaxMe,
   sendMaxMessage,
   sendMaxVideo,
+  setMaxCommands,
   subscribeMaxWebhook,
   MaxApiError,
   MaxNetworkError,
@@ -19,6 +20,7 @@ import {
   MaxAccessError,
 } from "@/lib/max/bot";
 import {
+  MAX_BOT_COMMANDS,
   getMaxBotConfig,
   getMaxBotToken,
   getMaxWebhookSecret,
@@ -391,6 +393,9 @@ export async function runMaxBotWorker(): Promise<void> {
     execFileAsync(config.ffprobeBin, ["-version"], { timeout: 15_000 }),
   ]);
   const me = await getMaxMe();
+  await setMaxCommands(MAX_BOT_COMMANDS).catch((error) => {
+    console.error("MAX command registration failed:", error);
+  });
   await subscribeMaxWebhook({ url: webhookUrl, secret: webhookSecret });
   await cleanupMaxSpool(config);
   await cleanupMaxHistory();

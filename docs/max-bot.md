@@ -27,7 +27,7 @@ MAX → POST /api/max/webhook (HTTPS 443, X-Max-Bot-Api-Secret)
 - `lib/max/update.ts`: `message_created`, `message_callback`, `bot_started`; int64 ID не округляются (`json-bigint`). Dedup по `mid`/`callback_id`, для bot_started — составной ключ.
 - MySQL `{prefix}max_identities`, `max_link_tickets`, `max_updates`, `max_jobs`; таблицы создаются автоматически. Отдельная Redis-очередь не нужна, Redis остаётся для OTP.
 - Очередь MySQL: FIFO, lease 60 секунд + heartbeat, retry/backoff, queue limit, восстановление после рестарта. In-memory `/api/get-video-info`, `/api/get-segments`, `/api/proxy` и их HMAC/rate-limit worker не вызывает.
-- `scripts/max-bot-worker.ts` запускается через `tsx`; production — Node 22 `--env-file=.env`. При старте проверяет FFmpeg/FFprobe, MySQL, `GET /me` и сам регистрирует webhook с тремя update types.
+- `scripts/max-bot-worker.ts` запускается через `tsx`; production — Node 22 `--env-file=.env`. При старте проверяет FFmpeg/FFprobe, MySQL, `GET /me`, регистрирует меню через `PATCH /me/commands` и webhook с тремя update types. Ошибка регистрации меню не останавливает обработку сообщений.
 - FFmpeg пишет `<job>.part.mp4`, затем атомарно переименовывает в `<job>.mp4`; TS-файл и второй проход faststart не нужны. Основной playlist имеет CDN fallback.
 - Upload: чанки 8 МиБ, `Content-Range`. MAX подтверждает их накопительным диапазоном `0-end/total`; после сверки сохраняются `upload_offset` и `upload_checkpoint_valid=1`. Перед следующим чанком checkpoint помечается неподтверждённым. GET upload URL на текущем CDN возвращает 404, поэтому после перезапуска используется последний подтверждённый checkpoint; при потере ответа или отклонении диапазона создаётся новая upload-сессия с байта 0. Видео с RuTube при этом заново не скачивается. Реально проверены resume с 1 МиБ и полный повтор после невалидного checkpoint на MP4 размером 11 053 871 байт.
 - Token выдаёт `POST /uploads?type=video` и сохраняется в задаче. `attachment.not.ready` → тот же token через 30 секунд, до 20 попыток.
@@ -47,7 +47,7 @@ MAX → POST /api/max/webhook (HTTPS 443, X-Max-Bot-Api-Secret)
 
 Стартовые значения: одна тяжёлая задача, очередь 20, файл до 250 000 000 байт, spool 2 ГиБ, timeout 30 минут. `MAX_BOT_SPOOL_DIR=/var/www/save-tube/data/max-bot-spool` находится вне полностью заменяемого CI каталога `/var/www/save-tube/data/savetube`. Файлы удаляются после успешной отправки, аварийные — через 24 часа; история updates/jobs — 7/30 дней.
 
-`FFMPEG_BIN` и `FFPROBE_BIN` должны указывать на установленные бинарники. Проверка их наличия выполняется при старте worker; CI их не устанавливает. Значения production добавляются только в GitHub Secret `ENV_FILE`.
+`FFMPEG_BIN` и `FFPROBE_BIN` должны указывать на установленные бинарники; без этих переменных используется `PATH`. Проверка выполняется при старте worker, CI бинарники не устанавливает. На VPS установлен FFmpeg 8.1.4 в `/var/www/save-tube/data/opt/ffmpeg` (постоянный каталог, SHA-256 архива проверен); симлинки в `/var/www/save-tube/data/opt/node22/bin/` делают команды доступными по умолчанию. Можно вместо этого явно задать оба пути в GitHub Secret `ENV_FILE`. При смене каталога Node 22 симлинки пересоздать.
 
 ## PM2 и ограничения
 

@@ -1,8 +1,7 @@
 import { MAX_API_BASE_URL, getMaxBotToken } from "@/lib/max/config";
 
 export type MaxButton =
-  | { type: "callback"; text: string; payload: string }
-  | { type: "link"; text: string; url: string };
+  { type: "callback"; text: string; payload: string } | { type: "link"; text: string; url: string };
 
 export type MaxAttachment =
   | { type: "inline_keyboard"; payload: { buttons: MaxButton[][] } }
@@ -16,7 +15,10 @@ export interface MaxMessageBody {
 }
 
 export class MaxNetworkError extends Error {
-  constructor(message: string, readonly cause?: unknown) {
+  constructor(
+    message: string,
+    readonly cause?: unknown,
+  ) {
     super(message);
   }
 }
@@ -38,7 +40,7 @@ export class MaxApiError extends Error {
 async function maxRequest(
   pathname: string,
   options: {
-    method?: "GET" | "POST" | "PUT" | "DELETE";
+    method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
     query?: Record<string, string | number | undefined>;
     body?: unknown;
     signal?: AbortSignal;
@@ -84,6 +86,17 @@ async function maxRequest(
 
 export async function getMaxMe(signal?: AbortSignal): Promise<Record<string, any>> {
   return maxRequest("/me", { signal });
+}
+
+export async function setMaxCommands(
+  commands: readonly { name: string; description: string }[],
+  signal?: AbortSignal,
+): Promise<void> {
+  await maxRequest("/me/commands", {
+    method: "PATCH",
+    body: { commands },
+    signal,
+  });
 }
 
 export async function subscribeMaxWebhook(input: {

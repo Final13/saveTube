@@ -2,6 +2,14 @@ import path from "node:path";
 
 export const MAX_API_BASE_URL = "https://platform-api2.max.ru";
 
+export const MAX_BOT_COMMANDS = [
+  { name: "start", description: "Привязать аккаунт и проверить доступ" },
+  { name: "rates", description: "Тарифы и оформление подписки" },
+  { name: "status", description: "Аккаунт и статус подписки" },
+  { name: "help", description: "Как скачать видео RuTube" },
+  { name: "unlink", description: "Отвязать аккаунт SaveTube" },
+] as const;
+
 function integerEnv(name: string, fallback: number, min: number, max: number): number {
   const raw = process.env[name];
   if (!raw) return fallback;
@@ -50,7 +58,8 @@ export function getMaxBotConfig() {
     concurrency: integerEnv("MAX_BOT_CONCURRENCY", 1, 1, 4),
     queueLimit: integerEnv("MAX_BOT_QUEUE_LIMIT", 20, 1, 100),
     maxBytes,
-    spoolDir: path.resolve(/*turbopackIgnore: true*/
+    spoolDir: path.resolve(
+      /*turbopackIgnore: true*/
       process.env.MAX_BOT_SPOOL_DIR?.trim() || path.join(process.cwd(), ".tmp-max-bot"),
     ),
     spoolQuotaBytes: integerEnv(
