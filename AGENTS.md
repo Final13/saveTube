@@ -9,7 +9,7 @@ This version has breaking changes — APIs, conventions, and file structure may 
 
 Next.js 16 + React 19, App Router, Tailwind v4, lucide-react, алиас `@/`. Только ru-язык.
 
-Подробные справки (читать при работе в соответствующей зоне): `docs/deploy.md` (CI/CD), `docs/proxy-nodes.md`, `docs/payment-flow.md`, `docs/admin-payments.md`, `docs/auth.md`, `docs/backups.md`, `docs/incident-2026-09-10.md`.
+Подробные справки (читать при работе в соответствующей зоне): `docs/deploy.md` (CI/CD), `docs/proxy-nodes.md`, `docs/payment-flow.md`, `docs/admin-payments.md`, `docs/auth.md`, `docs/max-bot.md`, `docs/backups.md`, `docs/incident-2026-09-10.md`.
 
 ## Скачивание (не ломать)
 
@@ -23,6 +23,13 @@ Next.js 16 + React 19, App Router, Tailwind v4, lucide-react, алиас `@/`. �
 - Клиент (`components/download-form.tsx`): пул одно-сегментных воркеров (дефолт 2, пополнение до `threadsRef` после каждого сегмента — потоки +/- на лету; воркер «качай до конца очереди» НЕ возвращать: `Promise.race` не просыпался), `slotStates` подгоняется в `changeThreads`, 4 ретрая с backoff на сегмент, Blob → `{title}-{quality}.mp4` (реально MPEG-TS; муксинг отложен).
 - Аудио — отдельная `/audio` (`components/audio-download-form.tsx` + `lib/extract-audio.ts`). У RuTube нет отдельного audio-only HLS: AAC смешан с видео в TS, поэтому берётся самый лёгкий вариант качества, видеодорожка отбрасывается в браузере через Mediabunny. Выбор: M4A (packet-copy исходного AAC без перекодирования) или MP3 (`@mediabunny/mp3-encoder`, LAME WASM, динамический импорт только для MP3). Битрейт MP3 подбирается по фактическому `computePacketStats()` исходной дорожки: ближайший стандартный НЕ ниже исходного, с минимальным превышением. Обе карточки закрыты тем же клиентским премиум-гейтом и модалкой, что 4K. Серверный FFmpeg не использовать.
 - Плейлисты — отдельная `/playlist`: ссылки `/plst/{id}/` и `?pl_id=`, публичные `/api/playlist/custom/{id}/` + постраничный `/videos` (максимум 50 страниц/1000 роликов). `get-playlist-info` бесплатно показывает все метаданные; `get-playlist-video` (POST и poll) требует `savetube_session` (userId+email), совпадение email тела POST и `hasActiveSubscription(identity)`; `user_email` без сессии НЕ принимается (даже старый), после logout 403. Клиент перепроверяет доступ на focus/pageshow/visibilitychange и мгновенно отменяет очередь по `savetube-logout`/storage `savetube-auth-logout` из ЛК. Качество — выбранное/ближайшее низшее (лимит 120/мин, обе задачи serverless-совместимые). Клиент `playlist-download-form.tsx` + `lib/playlist-download-client.ts` скачивает выбранные ролики последовательно в отдельные `NN-title-quality.mp4` (MPEG-TS, не ZIP), в памяти только один ролик, ошибка одного не останавливает остальные, есть отмена. Не переводить пакет на одиночные API — их лимиты 10/20 в минуту не рассчитаны на плейлист.
+
+## MAX chat bot (не ломать)
+
+- Только чат, без миниаппа. Доступ: связь MAX ↔ `app_users` 1:1 через одноразовый ticket + явная OTP-сессия (НЕ `session.auto`) + `hasActiveSubscription` перед задачами. Тарифы и оплата общие; `/max/pay` использует текущую `PremiumModal`.
+- Webhook только сохраняет dedup-event в MySQL и отвечает после commit. Очередь/lease/retry — `{prefix}max_jobs`; in-memory клиентские API и `/api/proxy` worker не использует. Подробная схема и env — `docs/max-bot.md`.
+- PM2 `savetube-max-bot`, MySQL durable queue, FFmpeg media m3u8 → один MP4 `-c copy` (без faststart), FFprobe, resumable upload чанками с checkpoint. Spool вне каталога деплоя. MAX API требует Russian Trusted Root CA: `certs/russian-trusted-root-ca.pem` (исключён из `*.pem` в `.gitignore`, это публичный CA) + PM2 `NODE_EXTRA_CA_CERTS`, TLS не отключать.
+- `attachment.not.ready` — повтор с тем же token. После неизвестного результата финального send — `send_unknown`, автоматический повтор ЗАПРЕЩЁН (риск дублей); только явный retry пользователем.
 
 ## SEO (не откатывать)
 

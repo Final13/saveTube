@@ -27,6 +27,8 @@
 # misc
 .DS_Store
 *.pem
+# Публичный корневой CA Минцифры для API MAX — не секрет
+!certs/russian-trusted-root-ca.pem
 
 # debug
 npm-debug.log*
