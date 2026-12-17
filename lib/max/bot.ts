@@ -20,9 +20,11 @@ import {
   getMaxJob,
   releaseMaxJob,
   retryMaxJobAndCompleteUpdate,
+  selectMaxDeliveryAndCompleteUpdate,
   selectMaxQualityAndCompleteUpdate,
   updateMaxJob,
   MaxJobActionError,
+  type MaxDeliveryMode,
   type MaxJob,
 } from "@/lib/max/job-store";
 import { parseMaxUpdate } from "@/lib/max/update";
@@ -47,7 +49,8 @@ function payButton(): MaxButton[] {
 
 function helpText(): string {
   return [
-    "Пришлите ссылку на видео RuTube — я предложу доступные качества, скачаю ролик и отправлю его здесь.",
+    "Пришлите ссылку на видео RuTube — я предложу качество и формат, скачаю ролик и отправлю его здесь.",
+    "Видео с плеером MAX — до 250 МБ, файл MP4 — до 4 ГБ. Для файлов больше 4 ГБ используйте SaveTube на сайте.",
     "",
     "Команды:",
     "/start — привязать аккаунт и проверить доступ",
@@ -214,10 +217,16 @@ export async function editMaxJobMessage(
   }
 }
 
+function maxDeliveryNotice(job: MaxJob): string {
+  return job.deliveryFallback
+    ? "\n\nФайл больше 250 МБ. Как видео MAX позволяет отправлять только до 250 МБ, поэтому отправляю файлом."
+    : "";
+}
+
 export function maxProgressText(job: MaxJob, phase: string, percent: number): string {
   const normalized = Math.max(0, Math.min(100, Math.round(percent)));
   const filled = Math.floor(normalized / 10);
-  return `${job.title ?? "Видео RuTube"}\n\n${phase}\n[${"█".repeat(filled)}${"░".repeat(10 - filled)}] ${normalized}%`;
+  return `${job.title ?? "Видео RuTube"}${maxDeliveryNotice(job)}\n\n${phase}\n[${"█".repeat(filled)}${"░".repeat(10 - filled)}] ${normalized}%`;
 }
 
 function maxUploadedStages(job: MaxJob): string {
@@ -251,11 +260,22 @@ export function maxProcessingText(
   estimate?: MaxProcessingEstimate,
 ): string {
   const remaining = maxRemainingText(waitingMinutes, estimate);
-  return `${job.title ?? "Видео RuTube"}\n\n${maxUploadedStages(job)}\n\nMAX обрабатывает видео…\nОжидание: ${maxMinutesText(waitingMinutes)}${remaining ? `\n${remaining}` : ""}\nПроцент этой стадии MAX не предоставляет.`;
+  const processingLabel =
+    job.deliveryMode === "file" ? "MAX обрабатывает файл…" : "MAX обрабатывает видео…";
+  return `${job.title ?? "Видео RuTube"}${maxDeliveryNotice(job)}\n\n${maxUploadedStages(job)}\n\n${processingLabel}\nОжидание: ${maxMinutesText(waitingMinutes)}${remaining ? `\n${remaining}` : ""}\nПроцент этой стадии MAX не предоставляет.`;
 }
 
 export function maxSendingText(job: MaxJob): string {
-  return `${job.title ?? "Видео RuTube"}\n\n${maxUploadedStages(job)}\n\nОтправка видео в чат…`;
+  const label = job.deliveryMode === "file" ? "Отправка файла в чат…" : "Отправка видео в чат…";
+  return `${job.title ?? "Видео RuTube"}${maxDeliveryNotice(job)}\n\n${maxUploadedStages(job)}\n\n${label}`;
+}
+
+export function maxAttachmentText(job: MaxJob): string {
+  const title = job.title ?? "Видео RuTube";
+  if (job.deliveryFallback) {
+    return `${title}\n\nФайл больше 250 МБ. Как видео MAX позволяет отправлять только до 250 МБ, поэтому вот файл.`;
+  }
+  return title;
 }
 
 export async function prepareMaxJob(job: MaxJob): Promise<void> {
@@ -274,7 +294,7 @@ export async function prepareMaxJob(job: MaxJob): Promise<void> {
       info.metadata.duration
         ? `Длительность: ${Math.floor(info.metadata.duration / 60)}:${String(info.metadata.duration % 60).padStart(2, "0")}`
         : null,
-      "Выберите качество. После сборки и загрузки видео появится в этом чате.",
+      "Выберите качество, затем формат: видео с плеером MAX или файл MP4.",
     ]
       .filter(Boolean)
       .join("\n\n"),
@@ -306,7 +326,7 @@ async function handleCallback(update: MaxInboxUpdate, controls: MaxWorkerControl
     await completeMaxUpdate(update.key, update.leaseOwner);
     return;
   }
-  const match = context.callbackPayload.match(/^([qcr]):([0-9a-f-]{36})(?::(\d+))?$/i);
+  const match = context.callbackPayload.match(/^([qcdr]):([0-9a-f-]{36})(?::(\d+|video|file))?$/i);
   if (!match) {
     await answerMaxCallback(context.callbackId, "Неизвестное действие.");
     await completeMaxUpdate(update.key, update.leaseOwner);
@@ -348,6 +368,29 @@ async function handleCallback(update: MaxInboxUpdate, controls: MaxWorkerControl
       return;
     }
 
+    if (action === "d") {
+      const deliveryMode: MaxDeliveryMode | null =
+        match[3] === "video" ? "video" : match[3] === "file" ? "file" : null;
+      if (!deliveryMode) throw new MaxJobActionError("Неизвестный формат отправки.");
+      await selectMaxDeliveryAndCompleteUpdate(update, job.id, deliveryMode);
+      await answerMaxCallback(
+        context.callbackId,
+        deliveryMode === "video" ? "Отправлю видео с плеером MAX." : "Отправлю файл MP4.",
+      );
+      await editMaxJobMessage(
+        job,
+        maxProgressText(
+          job,
+          deliveryMode === "video"
+            ? "Ожидание в очереди — видео в MAX"
+            : "Ожидание в очереди — файл MP4",
+          0,
+        ),
+        cancelButton(job.id),
+      );
+      return;
+    }
+
     const qualityIndex = Number(match[3]);
     if (!Number.isInteger(qualityIndex) || !job.qualities[qualityIndex]) {
       throw new MaxJobActionError("Это качество больше недоступно. Отправьте ссылку заново.");
@@ -359,8 +402,24 @@ async function handleCallback(update: MaxInboxUpdate, controls: MaxWorkerControl
     );
     await editMaxJobMessage(
       job,
-      maxProgressText(job, "Ожидание в очереди", 0),
-      cancelButton(job.id),
+      `${job.title ?? "Видео RuTube"}\n\nКачество: ${job.qualities[qualityIndex].qualityLabel}\n\nКак отправить?`,
+      [
+        [
+          {
+            type: "callback",
+            text: "Видео в MAX (до 250 МБ)",
+            payload: `d:${job.id}:video`,
+          },
+        ],
+        [
+          {
+            type: "callback",
+            text: "Файл MP4 (до 4 ГБ)",
+            payload: `d:${job.id}:file`,
+          },
+        ],
+        [{ type: "callback", text: "Отменить", payload: `c:${job.id}` }],
+      ],
     );
   } catch (error) {
     if (error instanceof MaxJobActionError || error instanceof MaxAccessError) {

@@ -9,7 +9,7 @@ class MaxUploadSessionError extends Error {}
 
 interface UploadSession {
   url: string;
-  token: string;
+  token: string | null;
   offset: number;
   checkpointValid: boolean;
 }
@@ -44,6 +44,14 @@ function responseCode(body: string): string | null {
     return typeof data?.code === "string" ? data.code : null;
   } catch {}
   return body.match(/<code>([^<]+)<\/code>/i)?.[1] ?? null;
+}
+
+function responseToken(body: string): string | null {
+  try {
+    const data = JSON.parse(body);
+    return typeof data?.token === "string" && data.token ? data.token : null;
+  } catch {}
+  return null;
 }
 
 function parseOffsetValue(value: unknown, lastByte: boolean, fileSize: number): number | null {
@@ -113,16 +121,18 @@ async function getServerOffset(
   return null;
 }
 
-export async function uploadMaxVideoResumable(input: {
+export async function uploadMaxResumable(input: {
   filePath: string;
   fileSize: number;
+  type: "video" | "file";
   existing: { url: string | null; token: string | null; offset: number; checkpointValid: boolean };
   signal: AbortSignal;
-  onSession: (session: { url: string; token: string; offset: number }) => Promise<void>;
+  onSession: (session: { url: string; token: string | null; offset: number }) => Promise<void>;
+  onToken: (token: string) => Promise<void>;
   onOffset: (offset: number, checkpointValid: boolean) => Promise<void>;
   onProgress: (ratio: number) => void;
 }): Promise<string> {
-  const { filePath, fileSize, signal, onSession, onOffset, onProgress } = input;
+  const { filePath, fileSize, signal, onSession, onToken, onOffset, onProgress } = input;
   const actualSize = (await stat(filePath)).size;
   if (actualSize !== fileSize || fileSize <= 0) {
     throw new Error("Размер собранного видео изменился, требуется новая сборка.");
@@ -130,7 +140,7 @@ export async function uploadMaxVideoResumable(input: {
 
   let session: UploadSession;
   let resets = 0;
-  if (input.existing.url && input.existing.token) {
+  if (input.existing.url && (input.existing.token || input.type === "file")) {
     session = {
       url: input.existing.url,
       token: input.existing.token,
@@ -139,7 +149,7 @@ export async function uploadMaxVideoResumable(input: {
     };
     const serverOffset = await getServerOffset(session.url, fileSize, signal);
     if (serverOffset === null && !session.checkpointValid) {
-      const fresh = await createMaxUploadSession(signal);
+      const fresh = await createMaxUploadSession(signal, input.type);
       session = { ...fresh, offset: 0, checkpointValid: false };
       await onSession(session);
     } else if (serverOffset !== null) {
@@ -150,9 +160,15 @@ export async function uploadMaxVideoResumable(input: {
       session.checkpointValid = true;
     }
   } else {
-    const fresh = await createMaxUploadSession(signal);
+    const fresh = await createMaxUploadSession(signal, input.type);
     session = { ...fresh, offset: 0, checkpointValid: false };
     await onSession(session);
+  }
+
+  if (input.type === "file" && !session.token && session.offset >= fileSize) {
+    session.offset = Math.max(0, fileSize - CHUNK_SIZE);
+    session.checkpointValid = false;
+    await onOffset(session.offset, false);
   }
 
   const handle = await open(filePath, "r");
@@ -192,7 +208,7 @@ export async function uploadMaxVideoResumable(input: {
         code === "INTERNAL_SERVER_ERROR"
       ) {
         if (++resets > 2) throw new MaxUploadSessionError("MAX upload session keeps failing.");
-        const fresh = await createMaxUploadSession(signal);
+        const fresh = await createMaxUploadSession(signal, input.type);
         session = { ...fresh, offset: 0, checkpointValid: false };
         await onSession(session);
         onProgress(0);
@@ -202,15 +218,23 @@ export async function uploadMaxVideoResumable(input: {
         throw new MaxApiError(`MAX upload HTTP ${response.status}`, response.status, code);
       }
       if (/<retval>\s*0\s*<\/retval>/i.test(text)) {
-        throw new MaxUploadSessionError("MAX rejected the uploaded video.");
+        throw new MaxUploadSessionError("MAX rejected the uploaded file.");
       }
-      const acknowledgedOffset = parseUploadAcknowledgement(
+      const uploadedToken = input.type === "file" ? responseToken(text) : null;
+      if (uploadedToken && end + 1 === fileSize) {
+        session.token = uploadedToken;
+        await onToken(uploadedToken);
+      }
+      let acknowledgedOffset = parseUploadAcknowledgement(
         text,
         response.headers,
         start,
         end,
         fileSize,
       );
+      if (acknowledgedOffset === null && uploadedToken && end + 1 === fileSize) {
+        acknowledgedOffset = fileSize;
+      }
       if (acknowledgedOffset === null) {
         throw new MaxUploadSessionError("MAX returned an invalid upload checkpoint.");
       }
@@ -222,5 +246,6 @@ export async function uploadMaxVideoResumable(input: {
   } finally {
     await handle.close();
   }
+  if (!session.token) throw new Error("MAX не вернул token загруженного файла.");
   return session.token;
 }

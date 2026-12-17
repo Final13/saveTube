@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
   getMaxMe,
+  sendMaxFile,
   sendMaxMessage,
   sendMaxVideo,
   setMaxCommands,
@@ -15,6 +16,7 @@ import {
   editMaxJobMessage,
   friendlyMaxJobError,
   handleMaxUpdate,
+  maxAttachmentText,
   maxProcessingText,
   maxProgressText,
   maxSendingText,
@@ -51,7 +53,8 @@ import {
 } from "@/lib/max/job-store";
 import { estimateMaxProcessingTime, type MaxProcessingEstimate } from "@/lib/max/estimate";
 import { ensureMaxBotSchema, requireMaxDb } from "@/lib/max/schema";
-import { uploadMaxVideoResumable } from "@/lib/max/upload";
+import { uploadMaxResumable } from "@/lib/max/upload";
+import { SITE_URL } from "@/lib/site";
 import {
   claimMaxUpdate,
   cleanupMaxHistory,
@@ -159,7 +162,11 @@ class ProgressReporter {
 
 async function notifyFailedJob(job: MaxJob, error: unknown): Promise<void> {
   const text = `${job.title ?? "Видео RuTube"}\n\n${friendlyMaxJobError(error)}`;
-  const buttons = [[{ type: "callback" as const, text: "Повторить", payload: `r:${job.id}` }]];
+  const retry = [{ type: "callback" as const, text: "Повторить", payload: `r:${job.id}` }];
+  const buttons =
+    error instanceof Error && error.name === "MaxFileTooLargeError"
+      ? [[{ type: "link" as const, text: "Скачать на сайте", url: SITE_URL }], retry]
+      : [retry];
   if (job.messageId) {
     await editMaxJobMessage(job, text, buttons);
     return;
@@ -209,23 +216,21 @@ async function runClaimedJob(
     stage = status;
   };
 
-  const sendReadyVideo = async (): Promise<void> => {
+  const sendReadyAttachment = async (): Promise<void> => {
     if (!job.uploadToken) throw new Error("MAX upload token is missing");
     await assertMaxJobAccess(job);
     if (!job.processingStartedAt) {
       await setStage("ready_to_send", 100, { processingStartedAt: Date.now() });
     }
-    const alreadyWaiting = job.lastError === "MAX ещё обрабатывает видео.";
+    const processingError =
+      job.deliveryMode === "file" ? "MAX ещё обрабатывает файл." : "MAX ещё обрабатывает видео.";
+    const alreadyWaiting = job.lastError === processingError;
     reporter.set(alreadyWaiting ? "process" : "send", 1);
     await reporter.flush();
     await setStage("sending", 100);
     try {
-      await sendMaxVideo(
-        job.maxUserId,
-        job.uploadToken,
-        job.title ?? "Видео RuTube",
-        controller.signal,
-      );
+      const send = job.deliveryMode === "file" ? sendMaxFile : sendMaxVideo;
+      await send(job.maxUserId, job.uploadToken, maxAttachmentText(job), controller.signal);
     } catch (error) {
       if (controller.signal.aborted && controller.signal.reason instanceof MaxCancelledError) {
         throw controller.signal.reason;
@@ -234,17 +239,20 @@ async function runClaimedJob(
         const maxProcessingAttempts = Math.max(20, Math.ceil(config.jobTimeoutMs / 30_000));
         if (job.attempts >= maxProcessingAttempts) {
           await setStage("ready_to_send", 100, {
-            lastError: "MAX не завершил обработку видео вовремя.",
+            lastError:
+              job.deliveryMode === "file"
+                ? "MAX не завершил обработку файла вовремя."
+                : "MAX не завершил обработку видео вовремя.",
           });
           const timeoutError = new Error(
-            "MAX обрабатывает видео дольше обычного. Нажмите «Повторить» через несколько минут — скачивать ролик заново не потребуется.",
+            `MAX обрабатывает ${job.deliveryMode === "file" ? "файл" : "видео"} дольше обычного. Нажмите «Повторить» через несколько минут — скачивать ролик заново не потребуется.`,
           );
           timeoutError.name = "MaxAttachmentTimeoutError";
           throw timeoutError;
         }
         await setStage("ready_to_send", 100, {
           availableAt: Date.now() + 30_000,
-          lastError: "MAX ещё обрабатывает видео.",
+          lastError: processingError,
         });
         await releaseMaxJob(job.id, owner);
         reporter.set("process", 1);
@@ -275,7 +283,10 @@ async function runClaimedJob(
     await removeMaxJobFile(config, job.id).catch((error) => {
       console.error(`MAX file cleanup failed for ${job.id}:`, error);
     });
-    await editMaxJobMessage(job, `${job.title ?? "Видео"}\n\nГотово — видео отправлено выше.`);
+    await editMaxJobMessage(
+      job,
+      `${job.title ?? "Видео"}\n\nГотово — ${job.deliveryMode === "file" ? "файл отправлен" : "видео отправлено"} выше.`,
+    );
   };
 
   try {
@@ -312,12 +323,17 @@ async function runClaimedJob(
         signal: controller.signal,
         onProgress: (ratio) => reporter.set("download", ratio),
       });
+      const deliveryFallback =
+        job.deliveryFallback ||
+        (job.deliveryMode === "video" && result.fileSize > config.videoMaxBytes);
       reporter.set("download", 1);
       await reporter.flush();
       await setStage("uploading", 0, {
         filePath: result.filePath,
         fileSize: result.fileSize,
         durationSec: result.durationSec ?? job.durationSec,
+        deliveryMode: deliveryFallback ? "file" : job.deliveryMode,
+        deliveryFallback,
         uploadOffset: 0,
         attempts: 0,
         lastError: null,
@@ -329,9 +345,10 @@ async function runClaimedJob(
       if (!job.filePath || !job.fileSize)
         throw new Error("Собранный файл не найден, требуется повторная сборка.");
       reporter.set("upload", job.fileSize ? job.uploadOffset / job.fileSize : 0);
-      const token = await uploadMaxVideoResumable({
+      const token = await uploadMaxResumable({
         filePath: job.filePath,
         fileSize: job.fileSize,
+        type: job.deliveryMode,
         existing: {
           url: job.uploadUrl,
           token: job.uploadToken,
@@ -358,6 +375,10 @@ async function runClaimedJob(
             uploadCheckpointValid: false,
           };
         },
+        onToken: async (token) => {
+          await updateMaxJob(job.id, { uploadToken: token }, owner);
+          job.uploadToken = token;
+        },
         onOffset: async (offset, checkpointValid) => {
           await updateMaxJob(
             job.id,
@@ -379,7 +400,7 @@ async function runClaimedJob(
       });
     }
 
-    if (stage === "ready_to_send") await sendReadyVideo();
+    if (stage === "ready_to_send") await sendReadyAttachment();
   } catch (error) {
     if (stage === "completed" || stage === "send_unknown") return;
     if (

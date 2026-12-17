@@ -6,6 +6,7 @@ import type { MaxInboxUpdate } from "@/lib/max/update-store";
 export const MAX_ACTIVE_JOB_STATUSES = [
   "new",
   "awaiting_quality",
+  "awaiting_format",
   "queued",
   "downloading",
   "uploading",
@@ -16,6 +17,8 @@ export const MAX_ACTIVE_JOB_STATUSES = [
 
 export type MaxJobStatus =
   (typeof MAX_ACTIVE_JOB_STATUSES)[number] | "completed" | "failed" | "cancelled";
+
+export type MaxDeliveryMode = "video" | "file";
 
 export interface MaxJob {
   id: string;
@@ -28,6 +31,8 @@ export interface MaxJob {
   durationSec: number | null;
   qualities: VideoQuality[];
   selectedQuality: number | null;
+  deliveryMode: MaxDeliveryMode;
+  deliveryFallback: boolean;
   status: MaxJobStatus;
   progress: number;
   messageId: string | null;
@@ -47,7 +52,8 @@ export interface MaxJob {
 export class MaxJobActionError extends Error {}
 
 const JOB_SELECT = `id, max_user_id, chat_id, app_user_id, video_id, source_url, title,
-  duration_sec, qualities_json, selected_quality, status, progress, message_id, file_path,
+  duration_sec, qualities_json, selected_quality, delivery_mode, delivery_fallback,
+  status, progress, message_id, file_path,
   file_size, upload_url, upload_token, upload_offset, upload_checkpoint_valid,
   attempts, last_error, lease_owner,
   UNIX_TIMESTAMP(processing_started_at) * 1000 AS processing_started_ms,
@@ -70,6 +76,8 @@ function parseJob(row: Record<string, unknown>): MaxJob {
     durationSec: row.duration_sec === null ? null : Number(row.duration_sec),
     qualities,
     selectedQuality: row.selected_quality === null ? null : Number(row.selected_quality),
+    deliveryMode: row.delivery_mode === "file" ? "file" : "video",
+    deliveryFallback: Boolean(row.delivery_fallback),
     status: String(row.status) as MaxJobStatus,
     progress: Number(row.progress),
     messageId: row.message_id ? String(row.message_id) : null,
@@ -203,6 +211,8 @@ export interface MaxJobPatch {
   durationSec?: number | null;
   qualities?: VideoQuality[];
   selectedQuality?: number | null;
+  deliveryMode?: MaxDeliveryMode;
+  deliveryFallback?: boolean;
   status?: MaxJobStatus;
   progress?: number;
   messageId?: string | null;
@@ -225,6 +235,8 @@ export async function updateMaxJob(id: string, patch: MaxJobPatch, owner?: strin
     duration_sec: patch.durationSec,
     qualities_json: patch.qualities === undefined ? undefined : JSON.stringify(patch.qualities),
     selected_quality: patch.selectedQuality,
+    delivery_mode: patch.deliveryMode,
+    delivery_fallback: patch.deliveryFallback,
     status: patch.status,
     progress: patch.progress,
     message_id: patch.messageId,
@@ -300,7 +312,8 @@ export async function selectMaxQualityAndCompleteUpdate(
   await requireMaxDb()
     .transaction()
     .query(
-      `UPDATE ${tables.jobs} SET status = 'queued', selected_quality = ?, progress = 0,
+      `UPDATE ${tables.jobs} SET status = 'awaiting_format', selected_quality = ?, progress = 0,
+       delivery_mode = 'video', delivery_fallback = 0,
        attempts = 0, available_at = NOW(3), lease_owner = NULL, lease_until = NULL,
        processing_started_at = NULL, last_error = NULL, completed_at = NULL
        WHERE id = ? AND status = 'awaiting_quality'`,
@@ -309,6 +322,34 @@ export async function selectMaxQualityAndCompleteUpdate(
     .query((result: { affectedRows: number }) => {
       if (result.affectedRows === 0) {
         throw new MaxJobActionError("Качество уже выбрано или задача завершена.");
+      }
+      return [
+        `UPDATE ${tables.updates} SET status = 'done', processed_at = NOW(3),
+         lease_owner = NULL, lease_until = NULL WHERE update_key = ? AND lease_owner = ?`,
+        [update.key, update.leaseOwner],
+      ];
+    })
+    .commit();
+}
+
+export async function selectMaxDeliveryAndCompleteUpdate(
+  update: MaxInboxUpdate,
+  jobId: string,
+  deliveryMode: MaxDeliveryMode,
+): Promise<void> {
+  const tables = maxTables();
+  await requireMaxDb()
+    .transaction()
+    .query(
+      `UPDATE ${tables.jobs} SET status = 'queued', delivery_mode = ?, delivery_fallback = 0,
+       progress = 0, attempts = 0, available_at = NOW(3), lease_owner = NULL, lease_until = NULL,
+       processing_started_at = NULL, last_error = NULL, completed_at = NULL
+       WHERE id = ? AND status = 'awaiting_format'`,
+      [deliveryMode, jobId],
+    )
+    .query((result: { affectedRows: number }) => {
+      if (result.affectedRows === 0) {
+        throw new MaxJobActionError("Формат уже выбран или задача завершена.");
       }
       return [
         `UPDATE ${tables.updates} SET status = 'done', processed_at = NOW(3),

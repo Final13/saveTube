@@ -77,6 +77,8 @@ export function ensureMaxBotSchema(): Promise<void> {
           duration_sec INT UNSIGNED NULL,
           qualities_json MEDIUMTEXT NULL,
           selected_quality INT NULL,
+          delivery_mode VARCHAR(8) NOT NULL DEFAULT 'video',
+          delivery_fallback TINYINT(1) NOT NULL DEFAULT 0,
           status VARCHAR(24) NOT NULL DEFAULT 'new',
           progress TINYINT UNSIGNED NOT NULL DEFAULT 0,
           message_id VARCHAR(128) NULL,
@@ -102,33 +104,34 @@ export function ensureMaxBotSchema(): Promise<void> {
           KEY idx_max_jobs_app_user (app_user_id, status)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
-      const checkpointColumn = (await db.query(
-        `SELECT 1 FROM information_schema.COLUMNS
-         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = 'upload_checkpoint_valid'
-         LIMIT 1`,
-        [tables.jobs],
-      )) as unknown[];
-      if (!checkpointColumn.length) {
+      const requiredJobColumns = [
+        {
+          name: "upload_checkpoint_valid",
+          definition: "TINYINT(1) NOT NULL DEFAULT 0 AFTER upload_offset",
+        },
+        {
+          name: "processing_started_at",
+          definition: "DATETIME(3) NULL AFTER available_at",
+        },
+        {
+          name: "delivery_mode",
+          definition: "VARCHAR(8) NOT NULL DEFAULT 'video' AFTER selected_quality",
+        },
+        {
+          name: "delivery_fallback",
+          definition: "TINYINT(1) NOT NULL DEFAULT 0 AFTER delivery_mode",
+        },
+      ];
+      for (const column of requiredJobColumns) {
+        const existing = (await db.query(
+          `SELECT 1 FROM information_schema.COLUMNS
+           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ? LIMIT 1`,
+          [tables.jobs, column.name],
+        )) as unknown[];
+        if (existing.length) continue;
         try {
           await db.query(
-            `ALTER TABLE ${tables.jobs}
-             ADD COLUMN upload_checkpoint_valid TINYINT(1) NOT NULL DEFAULT 0 AFTER upload_offset`,
-          );
-        } catch (error) {
-          if ((error as { errno?: number }).errno !== 1060) throw error;
-        }
-      }
-      const processingColumn = (await db.query(
-        `SELECT 1 FROM information_schema.COLUMNS
-         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = 'processing_started_at'
-         LIMIT 1`,
-        [tables.jobs],
-      )) as unknown[];
-      if (!processingColumn.length) {
-        try {
-          await db.query(
-            `ALTER TABLE ${tables.jobs}
-             ADD COLUMN processing_started_at DATETIME(3) NULL AFTER available_at`,
+            `ALTER TABLE ${tables.jobs} ADD COLUMN ${column.name} ${column.definition}`,
           );
         } catch (error) {
           if ((error as { errno?: number }).errno !== 1060) throw error;

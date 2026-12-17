@@ -29,6 +29,7 @@ Next.js 16 + React 19, App Router, Tailwind v4, lucide-react, алиас `@/`. �
 - Только чат, без миниаппа. Доступ: связь MAX ↔ `app_users` 1:1 через одноразовый ticket + явная OTP-сессия (НЕ `session.auto`) + `hasActiveSubscription` перед задачами. Тарифы и оплата общие; `/max/pay` использует текущую `PremiumModal`.
 - Webhook только сохраняет dedup-event в MySQL и отвечает после commit. Очередь/lease/retry — `{prefix}max_jobs`; in-memory клиентские API и `/api/proxy` worker не использует. Подробная схема и env — `docs/max-bot.md`.
 - PM2 `savetube-max-bot`, MySQL durable queue, FFmpeg media m3u8 → один MP4 `-c copy` (без faststart), FFprobe, resumable upload чанками с checkpoint. Spool вне каталога деплоя. MAX API требует Russian Trusted Root CA: `certs/russian-trusted-root-ca.pem` (исключён из `*.pem` в `.gitignore`, это публичный CA) + PM2 `NODE_EXTRA_CA_CERTS`, TLS не отключать.
+- После качества пользователь выбирает video/file. Video ≤250 МБ; если больше — автоматически file с пояснением, БЕЗ нового скачивания (`delivery_mode`, `delivery_fallback`). File ≤4 ГБ; token приходит в ФИНАЛЬНОМ upload-ответе и сохраняется сразу (`onToken`). Свыше 4 ГБ — ошибка + ссылка на SaveTube, облако не используется. FFmpeg `-fs=fileMax+1`, concurrency ограничен квотой spool.
 - `attachment.not.ready` — повтор с тем же token. После неизвестного результата финального send — `send_unknown`, автоматический повтор ЗАПРЕЩЁН (риск дублей); только явный retry пользователем.
 
 ## SEO (не откатывать)

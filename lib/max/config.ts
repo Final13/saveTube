@@ -53,10 +53,25 @@ export function getMaxWebhookUrl(): string {
 }
 
 export function getMaxBotConfig() {
-  const maxBytes = integerEnv("MAX_BOT_MAX_BYTES", 250_000_000, 1_000_000, 4_000_000_000);
+  const videoMaxBytes = integerEnv(
+    "MAX_BOT_VIDEO_MAX_BYTES",
+    Math.min(250_000_000, integerEnv("MAX_BOT_MAX_BYTES", 250_000_000, 1_000_000, 4_000_000_000)),
+    1_000_000,
+    250_000_000,
+  );
+  const maxBytes = integerEnv("MAX_BOT_FILE_MAX_BYTES", 4_000_000_000, 1_000_000, 4_000_000_000);
+  const spoolQuotaBytes = Math.max(
+    maxBytes,
+    integerEnv("MAX_BOT_SPOOL_QUOTA_BYTES", 5_000_000_000, 1_000_000_000, 100_000_000_000),
+  );
+  const concurrency = Math.min(
+    integerEnv("MAX_BOT_CONCURRENCY", 1, 1, 4),
+    Math.max(1, Math.floor(spoolQuotaBytes / maxBytes)),
+  );
   return {
-    concurrency: integerEnv("MAX_BOT_CONCURRENCY", 1, 1, 4),
+    concurrency,
     queueLimit: integerEnv("MAX_BOT_QUEUE_LIMIT", 20, 1, 100),
+    videoMaxBytes,
     maxBytes,
     spoolDir: path.resolve(
       /*turbopackIgnore: true*/
@@ -65,12 +80,7 @@ export function getMaxBotConfig() {
           ? "/var/www/save-tube/data/max-bot-spool"
           : path.join(process.cwd(), ".tmp-max-bot")),
     ),
-    spoolQuotaBytes: integerEnv(
-      "MAX_BOT_SPOOL_QUOTA_BYTES",
-      2_147_483_648,
-      maxBytes,
-      100_000_000_000,
-    ),
+    spoolQuotaBytes,
     jobTimeoutMs: integerEnv("MAX_BOT_JOB_TIMEOUT_MS", 1_800_000, 60_000, 7_200_000),
     ffmpegBin: process.env.FFMPEG_BIN?.trim() || "ffmpeg",
     ffprobeBin: process.env.FFPROBE_BIN?.trim() || "ffprobe",

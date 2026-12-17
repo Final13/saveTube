@@ -5,6 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import type { MaxBotConfig } from "@/lib/max/config";
 import type { VideoQuality } from "@/lib/rutube";
+import { SITE_URL } from "@/lib/site";
 
 const execFileAsync = promisify(execFile);
 const SPOOL_FILE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -72,6 +73,8 @@ async function runFfmpeg(input: {
     "aac_adtstoasc",
     "-max_muxing_queue_size",
     "1024",
+    "-fs",
+    String(config.maxBytes + 1),
     "-progress",
     "pipe:1",
     "-nostats",
@@ -163,7 +166,7 @@ export async function downloadVideoToMp4(input: {
       if (probe.fileSize > config.maxBytes) {
         await rm(finalPath, { force: true });
         const error = new Error(
-          `Файл получился больше ${Math.floor(config.maxBytes / 1_000_000)} МБ. Выберите качество ниже.`,
+          `Файл превысил допустимый лимит ${config.maxBytes / 1_000_000_000} ГБ. Через MAX скачать нельзя. Скачать без ограничения размера можно на сайте: ${SITE_URL}`,
         );
         error.name = "MaxFileTooLargeError";
         throw error;

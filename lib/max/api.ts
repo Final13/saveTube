@@ -5,7 +5,7 @@ export type MaxButton =
 
 export type MaxAttachment =
   | { type: "inline_keyboard"; payload: { buttons: MaxButton[][] } }
-  | { type: "video"; payload: { token: string } };
+  | { type: "video" | "file"; payload: { token: string } };
 
 export interface MaxMessageBody {
   text?: string;
@@ -158,22 +158,29 @@ export async function answerMaxCallback(
   });
 }
 
-export async function createMaxUploadSession(signal?: AbortSignal): Promise<{
+export async function createMaxUploadSession(
+  signal?: AbortSignal,
+  type: "video" | "file" = "video",
+): Promise<{
   url: string;
-  token: string;
+  token: string | null;
 }> {
   const result = await maxRequest("/uploads", {
     method: "POST",
-    query: { type: "video" },
+    query: { type },
     signal,
     timeoutMs: 20_000,
   });
-  if (typeof result?.url !== "string" || typeof result?.token !== "string") {
-    throw new Error("MAX не вернул параметры загрузки видео.");
+  if (
+    typeof result?.url !== "string" ||
+    (type === "video" && typeof result?.token !== "string") ||
+    (result?.token !== undefined && result.token !== null && typeof result.token !== "string")
+  ) {
+    throw new Error("MAX не вернул параметры загрузки файла.");
   }
   const uploadUrl = new URL(result.url);
   if (uploadUrl.protocol !== "https:") throw new Error("MAX вернул небезопасный upload URL.");
-  return { url: result.url, token: result.token };
+  return { url: result.url, token: typeof result.token === "string" ? result.token : null };
 }
 
 export async function sendMaxVideo(
@@ -185,6 +192,19 @@ export async function sendMaxVideo(
   return sendMaxMessage(
     userId,
     { text, attachments: [{ type: "video", payload: { token } }] },
+    signal,
+  );
+}
+
+export async function sendMaxFile(
+  userId: string,
+  token: string,
+  text: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  return sendMaxMessage(
+    userId,
+    { text, attachments: [{ type: "file", payload: { token } }] },
     signal,
   );
 }

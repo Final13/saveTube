@@ -1,5 +1,5 @@
 import type { VideoQuality } from "@/lib/rutube";
-import type { MaxJob } from "@/lib/max/job-store";
+import type { MaxDeliveryMode, MaxJob } from "@/lib/max/job-store";
 import { ensureMaxBotSchema, maxTables, requireMaxDb } from "@/lib/max/schema";
 
 export interface MaxProcessingEstimate {
@@ -11,6 +11,7 @@ interface ProcessingSample {
   durationSec: number | null;
   fileSize: number | null;
   qualityKey: string;
+  deliveryMode: MaxDeliveryMode;
   waitMinutes: number;
 }
 
@@ -39,6 +40,10 @@ function qualityFactor(quality: VideoQuality | null): number {
 }
 
 export function fallbackMaxProcessingEstimate(job: MaxJob): MaxProcessingEstimate {
+  if (job.deliveryMode === "file") {
+    const expectedMinutes = Math.max(1, Math.ceil((job.fileSize ?? 500_000_000) / 1_000_000_000));
+    return { fromMinutes: 1, toMinutes: Math.max(3, expectedMinutes * 2) };
+  }
   const durationMinutes =
     job.durationSec && job.durationSec > 0
       ? job.durationSec / 60
@@ -73,7 +78,7 @@ export async function estimateMaxProcessingTime(job: MaxJob): Promise<MaxProcess
   try {
     await ensureMaxBotSchema();
     const rows = (await requireMaxDb().query(
-      `SELECT duration_sec, file_size, qualities_json, selected_quality,
+      `SELECT duration_sec, file_size, qualities_json, selected_quality, delivery_mode,
        UNIX_TIMESTAMP(processing_started_at) * 1000 AS processing_started_ms,
        UNIX_TIMESTAMP(completed_at) * 1000 AS completed_ms
        FROM ${maxTables().jobs}
@@ -99,14 +104,18 @@ export async function estimateMaxProcessingTime(job: MaxJob): Promise<MaxProcess
         durationSec: row.duration_sec === null ? null : Number(row.duration_sec),
         fileSize: row.file_size === null ? null : Number(row.file_size),
         qualityKey: qualityKey(quality),
+        deliveryMode: row.delivery_mode === "file" ? "file" : "video",
         waitMinutes,
       });
     }
 
+    const sameDeliveryMode = samples.filter((sample) => sample.deliveryMode === job.deliveryMode);
+    if (sameDeliveryMode.length < 3) return fallback;
+    samples = sameDeliveryMode;
     const currentQualityKey = qualityKey(selectedQuality(job));
     const sameQuality = samples.filter((sample) => sample.qualityKey === currentQualityKey);
-    if (sameQuality.length >= 3) samples = sameQuality;
-    if (job.durationSec) {
+    if (job.deliveryMode === "video" && sameQuality.length >= 3) samples = sameQuality;
+    if (job.deliveryMode === "video" && job.durationSec) {
       const similarDuration = samples.filter((sample) =>
         similarEnough(job.durationSec, sample.durationSec),
       );
