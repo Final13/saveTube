@@ -18,6 +18,7 @@ import {
   createMaxJobAndCompleteUpdate,
   findActiveMaxJob,
   getMaxJob,
+  getMaxJobQueueInfo,
   releaseMaxJob,
   retryMaxJobAndCompleteUpdate,
   selectMaxDeliveryAndCompleteUpdate,
@@ -26,6 +27,7 @@ import {
   MaxJobActionError,
   type MaxDeliveryMode,
   type MaxJob,
+  type MaxQueueInfo,
 } from "@/lib/max/job-store";
 import { parseMaxUpdate } from "@/lib/max/update";
 import { completeMaxUpdate, type MaxInboxUpdate } from "@/lib/max/update-store";
@@ -223,10 +225,16 @@ function maxDeliveryNotice(job: MaxJob): string {
     : "";
 }
 
-export function maxProgressText(job: MaxJob, phase: string, percent: number): string {
+export function maxProgressText(
+  job: MaxJob,
+  phase: string,
+  percent: number,
+  queue?: MaxQueueInfo,
+): string {
   const normalized = Math.max(0, Math.min(100, Math.round(percent)));
   const filled = Math.floor(normalized / 10);
-  return `${job.title ?? "Видео RuTube"}${maxDeliveryNotice(job)}\n\n${phase}\n[${"█".repeat(filled)}${"░".repeat(10 - filled)}] ${normalized}%`;
+  const queueText = queue ? `\nПозиция в очереди: ${queue.position} из ${queue.total}` : "";
+  return `${job.title ?? "Видео RuTube"}${maxDeliveryNotice(job)}\n\n${phase}${queueText}\n[${"█".repeat(filled)}${"░".repeat(10 - filled)}] ${normalized}%`;
 }
 
 function maxUploadedStages(job: MaxJob): string {
@@ -377,14 +385,17 @@ async function handleCallback(update: MaxInboxUpdate, controls: MaxWorkerControl
         context.callbackId,
         deliveryMode === "video" ? "Отправлю видео с плеером MAX." : "Отправлю файл MP4.",
       );
+      const queuedJob = (await getMaxJob(job.id)) ?? job;
+      const queueInfo = await getMaxJobQueueInfo(queuedJob);
       await editMaxJobMessage(
-        job,
+        queuedJob,
         maxProgressText(
-          job,
+          queuedJob,
           deliveryMode === "video"
             ? "Ожидание в очереди — видео в MAX"
             : "Ожидание в очереди — файл MP4",
           0,
+          queueInfo ?? undefined,
         ),
         cancelButton(job.id),
       );

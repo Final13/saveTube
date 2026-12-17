@@ -42,7 +42,10 @@ import {
 import {
   claimMaxJob,
   getMaxJob,
+  getMaxJobQueueInfo,
   heartbeatMaxJob,
+  listMaxQueuedJobsWithMessages,
+  listMaxSpoolProtectedFiles,
   recoverUncertainMaxSends,
   releaseMaxJob,
   retryMaxJob,
@@ -65,6 +68,8 @@ import {
 const execFileAsync = promisify(execFile);
 const processingMessageMinutes = new Map<string, number>();
 const processingEstimates = new Map<string, Promise<MaxProcessingEstimate>>();
+const queueMessageKeys = new Map<string, string>();
+let queueMessagesRunning = false;
 
 function processingEstimateFor(job: MaxJob): Promise<MaxProcessingEstimate> {
   let estimate = processingEstimates.get(job.id);
@@ -219,6 +224,11 @@ async function runClaimedJob(
   const sendReadyAttachment = async (): Promise<void> => {
     if (!job.uploadToken) throw new Error("MAX upload token is missing");
     await assertMaxJobAccess(job);
+    if (job.fileSize && job.uploadOffset >= job.fileSize && job.uploadCheckpointValid) {
+      await removeMaxJobFile(config, job.id).catch((error) => {
+        console.error(`MAX uploaded file cleanup failed for ${job.id}:`, error);
+      });
+    }
     if (!job.processingStartedAt) {
       await setStage("ready_to_send", 100, { processingStartedAt: Date.now() });
     }
@@ -468,6 +478,40 @@ async function runClaimedJob(
   }
 }
 
+async function refreshMaxQueuedMessages(): Promise<void> {
+  if (queueMessagesRunning) return;
+  queueMessagesRunning = true;
+  try {
+    const jobs = await listMaxQueuedJobsWithMessages();
+    const seen = new Set(jobs.map((job) => job.id));
+    for (const jobId of queueMessageKeys.keys()) {
+      if (!seen.has(jobId)) queueMessageKeys.delete(jobId);
+    }
+    for (const queued of jobs) {
+      const job = await getMaxJob(queued.id);
+      if (!job || job.status !== "queued") {
+        queueMessageKeys.delete(queued.id);
+        continue;
+      }
+      const queue = await getMaxJobQueueInfo(job);
+      if (!queue) continue;
+      const phase = job.lastError
+        ? "Временная ошибка, повторяю автоматически…"
+        : job.deliveryMode === "file"
+          ? "Ожидание в очереди — файл MP4"
+          : "Ожидание в очереди — видео в MAX";
+      const key = `${phase}:${queue.position}:${queue.total}`;
+      if (queueMessageKeys.get(job.id) === key) continue;
+      queueMessageKeys.set(job.id, key);
+      await editMaxJobMessage(job, maxProgressText(job, phase, 0, queue), [
+        [{ type: "callback", text: "Отменить", payload: `c:${job.id}` }],
+      ]);
+    }
+  } finally {
+    queueMessagesRunning = false;
+  }
+}
+
 export async function runMaxBotWorker(): Promise<void> {
   const config = getMaxBotConfig();
   getMaxBotToken();
@@ -485,7 +529,7 @@ export async function runMaxBotWorker(): Promise<void> {
     console.error("MAX command registration failed:", error);
   });
   await subscribeMaxWebhook({ url: webhookUrl, secret: webhookSecret });
-  await cleanupMaxSpool(config);
+  await cleanupMaxSpool(config, await listMaxSpoolProtectedFiles());
   await cleanupMaxHistory();
   const recovered = await recoverUncertainMaxSends();
   for (const job of recovered) {
@@ -552,9 +596,12 @@ export async function runMaxBotWorker(): Promise<void> {
     jobsRunning = true;
     try {
       while (active.size < config.concurrency && !stopping) {
-        if (!(await hasMaxSpoolCapacity(config))) break;
         const owner = crypto.randomUUID();
-        const job = await claimMaxJob(owner);
+        let job = await claimMaxJob(owner, false);
+        if (!job) {
+          if (!(await hasMaxSpoolCapacity(config))) break;
+          job = await claimMaxJob(owner, true);
+        }
         if (!job) break;
         const controller = new AbortController();
         active.set(job.id, controller);
@@ -576,17 +623,27 @@ export async function runMaxBotWorker(): Promise<void> {
   const maintenance = setInterval(() => {
     void cleanupMaxHistory().catch(() => {});
     void recoverUncertainMaxSends().catch(() => {});
+    void listMaxSpoolProtectedFiles()
+      .then((protectedPaths) => cleanupMaxSpool(config, protectedPaths))
+      .catch((error) => console.error("MAX spool cleanup failed:", error));
   }, 60_000);
+  const queueMessages = setInterval(() => {
+    void refreshMaxQueuedMessages().catch((error) => {
+      console.error("MAX queue messages refresh failed:", error);
+    });
+  }, 15_000);
   void pumpUpdates();
   void pumpJobs();
+  void refreshMaxQueuedMessages().catch(() => {});
 
   const stop = async () => {
     if (stopping) return;
     stopping = true;
     clearInterval(poll);
     clearInterval(maintenance);
+    clearInterval(queueMessages);
     for (const controller of active.values()) controller.abort(new MaxCancelledError());
-    while (updatesRunning || jobsRunning || active.size > 0) {
+    while (updatesRunning || jobsRunning || queueMessagesRunning || active.size > 0) {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     await requireMaxDb().end();

@@ -51,6 +51,47 @@ export interface MaxJob {
 
 export class MaxJobActionError extends Error {}
 
+export interface MaxQueueInfo {
+  position: number;
+  total: number;
+}
+
+type MaxQueueEntry = Pick<MaxJob, "id" | "status" | "createdAt">;
+
+const MAX_QUEUE_STATUSES: MaxJobStatus[] = [
+  "new",
+  "queued",
+  "downloading",
+  "uploading",
+  "ready_to_send",
+  "sending",
+];
+const MAX_PRIORITY_STATUSES = new Set<MaxJobStatus>([
+  "new",
+  "uploading",
+  "ready_to_send",
+  "sending",
+]);
+
+export function calculateMaxQueueInfo(
+  rows: MaxQueueEntry[],
+  job: MaxQueueEntry,
+): MaxQueueInfo | null {
+  if (!MAX_QUEUE_STATUSES.includes(job.status) || !rows.some((row) => row.id === job.id)) {
+    return null;
+  }
+  const targetIsPriority = MAX_PRIORITY_STATUSES.has(job.status);
+  const ahead = rows.filter((row) => {
+    if (row.id === job.id) return false;
+    const earlier =
+      row.createdAt < job.createdAt || (row.createdAt === job.createdAt && row.id < job.id);
+    if (targetIsPriority) return MAX_PRIORITY_STATUSES.has(row.status) && earlier;
+    if (MAX_PRIORITY_STATUSES.has(row.status)) return true;
+    return earlier;
+  }).length;
+  return { position: ahead + 1, total: rows.length };
+}
+
 const JOB_SELECT = `id, max_user_id, chat_id, app_user_id, video_id, source_url, title,
   duration_sec, qualities_json, selected_quality, delivery_mode, delivery_fallback,
   status, progress, message_id, file_path,
@@ -126,6 +167,41 @@ export async function countMaxQueuedJobs(): Promise<number> {
   return Number(rows[0]?.count ?? 0);
 }
 
+export async function getMaxJobQueueInfo(job: MaxJob): Promise<MaxQueueInfo | null> {
+  await ensureMaxBotSchema();
+  const rows = (await requireMaxDb().query(
+    `SELECT id, status, UNIX_TIMESTAMP(created_at) * 1000 AS created_ms
+     FROM ${maxTables().jobs} WHERE status IN (?)`,
+    [MAX_QUEUE_STATUSES],
+  )) as Array<Record<string, unknown>>;
+  return calculateMaxQueueInfo(
+    rows.map((row) => ({
+      id: String(row.id),
+      status: String(row.status) as MaxJobStatus,
+      createdAt: Number(row.created_ms),
+    })),
+    job,
+  );
+}
+
+export async function listMaxQueuedJobsWithMessages(): Promise<MaxJob[]> {
+  await ensureMaxBotSchema();
+  const rows = (await requireMaxDb().query(
+    `SELECT ${JOB_SELECT} FROM ${maxTables().jobs}
+     WHERE status = 'queued' AND message_id IS NOT NULL ORDER BY created_at LIMIT 100`,
+  )) as Array<Record<string, unknown>>;
+  return rows.map(parseJob);
+}
+
+export async function listMaxSpoolProtectedFiles(): Promise<Set<string>> {
+  await ensureMaxBotSchema();
+  const rows = (await requireMaxDb().query(
+    `SELECT file_path FROM ${maxTables().jobs}
+     WHERE status IN ('downloading', 'uploading') AND file_path IS NOT NULL`,
+  )) as Array<{ file_path: string }>;
+  return new Set(rows.map((row) => String(row.file_path)));
+}
+
 export async function createMaxJobAndCompleteUpdate(
   update: MaxInboxUpdate,
   input: {
@@ -163,28 +239,31 @@ export async function createMaxJobAndCompleteUpdate(
   return job;
 }
 
-export async function claimMaxJob(owner: string): Promise<MaxJob | null> {
+export async function claimMaxJob(owner: string, includeDownloads = true): Promise<MaxJob | null> {
   await ensureMaxBotSchema();
   const db = requireMaxDb();
   const tables = maxTables();
+  const statuses = includeDownloads
+    ? ["new", "queued", "downloading", "uploading", "ready_to_send"]
+    : ["new", "uploading", "ready_to_send"];
   const result = (await db.query(
     `UPDATE ${tables.jobs} AS target
      JOIN (
        SELECT id FROM ${tables.jobs}
-       WHERE status IN ('new', 'queued', 'downloading', 'uploading', 'ready_to_send')
+       WHERE status IN (?)
          AND available_at <= NOW(3)
          AND (lease_owner IS NULL OR lease_until <= NOW(3))
        ORDER BY created_at LIMIT 1
      ) AS picked ON picked.id = target.id
      SET target.lease_owner = ?, target.lease_until = NOW(3) + INTERVAL 60 SECOND,
        target.attempts = target.attempts + 1`,
-    [owner],
+    [statuses, owner],
   )) as { affectedRows: number };
   if (result.affectedRows === 0) return null;
   const rows = (await db.query(
     `SELECT ${JOB_SELECT} FROM ${tables.jobs}
-     WHERE lease_owner = ? AND status IN ('new', 'queued', 'downloading', 'uploading', 'ready_to_send') LIMIT 1`,
-    [owner],
+     WHERE lease_owner = ? AND status IN (?) LIMIT 1`,
+    [owner, statuses],
   )) as Array<Record<string, unknown>>;
   return rows[0] ? parseJob(rows[0]) : null;
 }
@@ -391,11 +470,19 @@ export async function retryMaxJobAndCompleteUpdate(
   job: MaxJob,
 ): Promise<void> {
   const tables = maxTables();
-  const nextStatus = job.uploadToken
+  const uploadComplete = Boolean(
+    job.uploadToken &&
+    job.fileSize &&
+    job.uploadOffset >= job.fileSize &&
+    job.uploadCheckpointValid,
+  );
+  const nextStatus = uploadComplete
     ? "ready_to_send"
-    : job.selectedQuality !== null
-      ? "queued"
-      : "new";
+    : job.filePath && job.fileSize
+      ? "uploading"
+      : job.selectedQuality !== null
+        ? "queued"
+        : "new";
   const resetProcessingStartedAt =
     nextStatus === "ready_to_send" ? "" : ", processing_started_at = NULL";
   await requireMaxDb()

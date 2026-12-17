@@ -231,15 +231,23 @@ export async function hasMaxSpoolCapacity(config: MaxBotConfig): Promise<boolean
   return Number(free.bavail) * Number(free.bsize) > config.maxBytes;
 }
 
-export async function cleanupMaxSpool(config: MaxBotConfig): Promise<void> {
+export async function cleanupMaxSpool(
+  config: MaxBotConfig,
+  protectedPaths: ReadonlySet<string> = new Set(),
+): Promise<void> {
+  await ensureMaxSpool(config);
   const entries = await readdir(config.spoolDir, { withFileTypes: true });
   const threshold = Date.now() - SPOOL_FILE_TTL_MS;
   await Promise.all(
     entries.map(async (entry) => {
       if (!entry.isFile()) return;
       const filePath = path.join(config.spoolDir, entry.name);
-      const fileStat = await stat(filePath);
-      if (fileStat.mtimeMs < threshold) await rm(filePath, { force: true });
+      if (protectedPaths.has(filePath)) return;
+      const fileStat = await stat(filePath).catch((error) => {
+        if ((error as { code?: string }).code === "ENOENT") return null;
+        throw error;
+      });
+      if (fileStat && fileStat.mtimeMs < threshold) await rm(filePath, { force: true });
     }),
   );
 }
