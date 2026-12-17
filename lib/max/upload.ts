@@ -1,5 +1,4 @@
 import { open, stat } from "node:fs/promises";
-import path from "node:path";
 import { createMaxUploadSession, MaxApiError, MaxNetworkError } from "@/lib/max/api";
 
 const CHUNK_SIZE = 8 * 1024 * 1024;
@@ -52,6 +51,42 @@ function responseToken(body: string): string | null {
     return typeof data?.token === "string" && data.token ? data.token : null;
   } catch {}
   return null;
+}
+
+export function makeMaxUploadFileName(value: string): string {
+  const cleaned = value
+    .normalize("NFC")
+    .replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/\.mp4$/i, "")
+    .replace(/^[.\s]+|[.\s]+$/g, "");
+  const base = Array.from(cleaned || "SaveTube")
+    .slice(0, 196)
+    .join("")
+    .replace(/[.\s]+$/g, "");
+  return `${base || "SaveTube"}.mp4`;
+}
+
+function asciiMaxFileName(fileName: string): string {
+  const ascii = fileName
+    .normalize("NFKD")
+    .replace(/[^\x20-\x7E]/g, "")
+    .replace(/[^A-Za-z0-9_.-]+/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^[_.-]+|[_.-]+$/g, "");
+  return ascii || "SaveTube.mp4";
+}
+
+export function makeMaxContentDisposition(fileName: string): string {
+  return `attachment; filename=${asciiMaxFileName(fileName)}; filename*=UTF-8''${encodeMaxFileName(fileName)}`;
+}
+
+function encodeMaxFileName(fileName: string): string {
+  return encodeURIComponent(fileName).replace(
+    /['()*]/g,
+    (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
 }
 
 function parseOffsetValue(value: unknown, lastByte: boolean, fileSize: number): number | null {
@@ -124,6 +159,7 @@ async function getServerOffset(
 export async function uploadMaxResumable(input: {
   filePath: string;
   fileSize: number;
+  downloadName: string;
   type: "video" | "file";
   existing: { url: string | null; token: string | null; offset: number; checkpointValid: boolean };
   signal: AbortSignal;
@@ -171,6 +207,9 @@ export async function uploadMaxResumable(input: {
     await onOffset(session.offset, false);
   }
 
+  const fileName = makeMaxUploadFileName(input.downloadName);
+  const contentDisposition = makeMaxContentDisposition(fileName);
+  const utf8HeaderFileName = Buffer.from(fileName, "utf8").toString("latin1");
   const handle = await open(filePath, "r");
   try {
     while (session.offset < fileSize) {
@@ -182,7 +221,6 @@ export async function uploadMaxResumable(input: {
       const buffer = Buffer.allocUnsafe(end - start + 1);
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
       if (bytesRead !== buffer.length) throw new Error("Не удалось прочитать фрагмент видео.");
-      const fileName = `${path.basename(filePath, ".mp4").replace(/[^A-Za-z0-9_.-]/g, "")}.mp4`;
       let response: Response;
       try {
         response = await fetch(session.url, {
@@ -190,8 +228,8 @@ export async function uploadMaxResumable(input: {
           headers: {
             "Content-Type": "application/x-binary; charset=x-user-defined",
             "Content-Range": `bytes ${start}-${end}/${fileSize}`,
-            "Content-Disposition": `attachment; filename="${fileName}"`,
-            "X-File-Name": fileName,
+            "Content-Disposition": contentDisposition,
+            "X-File-Name": utf8HeaderFileName,
             "X-Uploading-Mode": "parallel",
           },
           body: buffer,

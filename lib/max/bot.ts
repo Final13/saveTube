@@ -278,6 +278,11 @@ export function maxSendingText(job: MaxJob): string {
   return `${job.title ?? "Видео RuTube"}${maxDeliveryNotice(job)}\n\n${maxUploadedStages(job)}\n\n${label}`;
 }
 
+export function maxDownloadName(job: MaxJob): string {
+  const quality = job.selectedQuality === null ? null : job.qualities[job.selectedQuality];
+  return `${job.title ?? "Видео RuTube"}${quality ? ` - ${quality.qualityLabel}` : ""}`;
+}
+
 export function maxAttachmentText(job: MaxJob): string {
   const title = job.title ?? "Видео RuTube";
   if (job.deliveryFallback) {

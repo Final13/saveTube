@@ -17,6 +17,7 @@ import {
   friendlyMaxJobError,
   handleMaxUpdate,
   maxAttachmentText,
+  maxDownloadName,
   maxProcessingText,
   maxProgressText,
   maxSendingText,
@@ -358,6 +359,7 @@ async function runClaimedJob(
       const token = await uploadMaxResumable({
         filePath: job.filePath,
         fileSize: job.fileSize,
+        downloadName: maxDownloadName(job),
         type: job.deliveryMode,
         existing: {
           url: job.uploadUrl,
