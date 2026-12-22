@@ -124,14 +124,15 @@ async function sendLinkPrompt(maxUserId: string, chatId: string): Promise<void> 
   await sendMaxMessage(maxUserId, {
     text: [
       "Для скачивания нужна активная подписка SaveTube. Привяжите аккаунт одним из двух способов:",
-      "1. Прямо здесь: отправьте email от SaveTube, затем 6-значный код из письма.",
-      "2. На сайте: нажмите кнопку ниже и подтвердите email там. Одноразовая ссылка действует 15 минут.",
+      "1. Через Max: нажмите кнопку «Через Max» — бот попросит email, затем 6-значный код из письма. Если аккаунта с таким email ещё нет, он будет создан автоматически после правильного кода.",
+      "2. Через сайт: нажмите кнопку «Через сайт» и подтвердите email там. Одноразовая ссылка действует 15 минут.",
     ].join("\n\n"),
     attachments: [
       {
         type: "inline_keyboard",
         payload: {
           buttons: [
+            [chatLoginButton()],
             [
               {
                 type: "link",
@@ -139,7 +140,6 @@ async function sendLinkPrompt(maxUserId: string, chatId: string): Promise<void> 
                 url: `${SITE_URL}/max/connect?ticket=${encodeURIComponent(ticket)}`,
               },
             ],
-            [chatLoginButton()],
           ],
         },
       },
@@ -227,6 +227,7 @@ async function handleUrl(
             type: "inline_keyboard" as const,
             payload: {
               buttons: [
+                [chatLoginButton()],
                 [
                   {
                     type: "link" as const,
@@ -234,7 +235,6 @@ async function handleUrl(
                     url: `${SITE_URL}/max/connect?ticket=${encodeURIComponent(ticket)}`,
                   },
                 ],
-                [chatLoginButton()],
               ],
             },
           },
