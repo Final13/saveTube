@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { trackSiteDownload } from "@/lib/download-tracking";
 import { CircleAlert, Download, Loader2, Lock, Minus, Pause, Plus, X } from "lucide-react";
 import PremiumModal from "@/components/premium-modal";
 import SpeedoIcon from "@/components/speedo-icon";
@@ -295,6 +296,7 @@ export default function DownloadForm({
     setTotal(segments.length);
     // Фактический старт загрузки — сигнал РСЯ (тест «реклама только при скачивании»)
     window.dispatchEvent(new Event("savetube-download-started"));
+    trackSiteDownload();
     setSlotStates(Array.from({ length: threadsRef.current }, () => "idle"));
     busySlotsRef.current = new Set();
 

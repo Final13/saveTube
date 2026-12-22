@@ -1,3 +1,4 @@
+import Image from "next/image";
 import Link from "next/link";
 
 // Активный пункт — текстовая плашка, неактивный — ссылка.
@@ -33,6 +34,16 @@ export default function FormTabs({
           </Link>
         ),
       )}
+      <a
+        href="https://max.ru/id511004795744_2_bot"
+        target="_blank"
+        rel="noreferrer"
+        aria-label="RuTube Max бот — открыть в новой вкладке"
+        className="inline-flex items-center gap-1.5 rounded-md bg-[linear-gradient(120deg,#35b8f5_0%,#4657f2_50%,#9337e8_100%)] px-3 py-1.5 text-sm font-medium text-white shadow-sm transition hover:brightness-110"
+      >
+        <Image src="/max-logo.png" alt="" width={20} height={20} className="size-5 shrink-0 rounded-[4px]" />
+        RuTube Max бот
+      </a>
     </div>
   );
 }

@@ -21,6 +21,10 @@ interface MetricsData {
     errors: number;
     avg_ms: number;
   }>;
+  downloads: {
+    summary: { total: number; site: number; max: number };
+    timeseries: Array<{ bucket: number; site: number; max: number }>;
+  };
   topIps: Array<{ ip: string; total: number; blocked: number; forbidden: number }>;
   suspiciousIps: Array<{ ip: string; total: number; blocked: number; forbidden: number }>;
   routes: Array<{ route: string; total: number; errors: number; avg_ms: number }>;
@@ -114,8 +118,11 @@ export default function MetricsDashboard({ email }: { email: string }) {
 
       {data && (
         <>
-          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-6">
             <Card label="Запросов" value={String(data.summary.total)} />
+            <Card label="Загрузки" value={String(data.downloads.summary.total)} />
+            <Card label="Сайт" value={String(data.downloads.summary.site)} />
+            <Card label="MAX" value={String(data.downloads.summary.max)} />
             <Card label="Уникальных IP" value={String(data.summary.unique_ips)} />
             <Card
               label="Отклонено (429)"
@@ -153,6 +160,15 @@ export default function MetricsDashboard({ email }: { email: string }) {
               <Legend color="#0284c7" label="все запросы" />
               <Legend color="#d97706" label="429 + 403 (лимиты/отказы)" />
               <Legend color="#dc2626" label="5xx (ошибки)" />
+            </div>
+          </div>
+
+          <div className="mt-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 shadow-sm">
+            <h2 className="text-sm font-semibold text-slate-700 dark:text-zinc-200">Загрузки по источникам</h2>
+            <DownloadChart series={data.downloads.timeseries} windowKey={windowKey} />
+            <div className="mt-2 flex gap-4 text-xs text-slate-500 dark:text-zinc-400">
+              <Legend color="#0284c7" label="Сайт" />
+              <Legend color="#8b5cf6" label="MAX" />
             </div>
           </div>
 
@@ -349,6 +365,62 @@ function Chart({ series, windowKey }: { series: MetricsData["timeseries"]; windo
         strokeWidth="2"
       />
       <polyline points={line((p) => p.errors)} fill="none" stroke="#dc2626" strokeWidth="2" />
+    </svg>
+  );
+}
+
+function DownloadChart({
+  series,
+  windowKey,
+}: {
+  series: MetricsData["downloads"]["timeseries"];
+  windowKey: string;
+}) {
+  if (series.length === 0) {
+    return (
+      <p className="mt-4 text-center text-sm text-slate-400">Нет загрузок за выбранный период</p>
+    );
+  }
+
+  const plotW = CHART_W - PAD.left - PAD.right;
+  const plotH = CHART_H - PAD.top - PAD.bottom;
+  const maxY = Math.max(1, ...series.flatMap((point) => [point.site, point.max]));
+  const minX = series[0].bucket;
+  const maxX = series[series.length - 1].bucket;
+  const spanX = Math.max(1, maxX - minX);
+  const x = (bucket: number) => PAD.left + ((bucket - minX) / spanX) * plotW;
+  const y = (value: number) => PAD.top + plotH - (value / maxY) * plotH;
+  const line = (pick: (point: MetricsData["downloads"]["timeseries"][number]) => number) =>
+    series.map((point) => `${x(point.bucket).toFixed(1)},${y(pick(point)).toFixed(1)}`).join(" ");
+  const gridValues = [0.25, 0.5, 0.75, 1].map((fraction) => Math.round(maxY * fraction));
+  const showDate = windowKey === "24h" || windowKey === "3d";
+
+  return (
+    <svg viewBox={`0 0 ${CHART_W} ${CHART_H}`} className="mt-2 w-full">
+      {gridValues.map((value) => (
+        <g key={value}>
+          <line
+            x1={PAD.left}
+            x2={CHART_W - PAD.right}
+            y1={y(value)}
+            y2={y(value)}
+            stroke="#e2e8f0"
+            className="dark:stroke-zinc-700"
+            strokeWidth="1"
+          />
+          <text x={PAD.left - 6} y={y(value) + 3} textAnchor="end" fontSize="10" fill="#94a3b8">
+            {value}
+          </text>
+        </g>
+      ))}
+      <text x={PAD.left} y={CHART_H - 6} fontSize="10" fill="#94a3b8">
+        {formatTime(minX, showDate)}
+      </text>
+      <text x={CHART_W - PAD.right} y={CHART_H - 6} textAnchor="end" fontSize="10" fill="#94a3b8">
+        {formatTime(maxX, showDate)}
+      </text>
+      <polyline points={line((point) => point.site)} fill="none" stroke="#0284c7" strokeWidth="2" />
+      <polyline points={line((point) => point.max)} fill="none" stroke="#8b5cf6" strokeWidth="2" />
     </svg>
   );
 }

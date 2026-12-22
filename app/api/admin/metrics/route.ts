@@ -1,4 +1,5 @@
 import { getAdminEmail } from "@/lib/admin-auth";
+import { getDownloadMetrics } from "@/lib/download-metrics";
 import {
   getRouteStats,
   getSummary,
@@ -33,6 +34,7 @@ export async function GET(request: Request) {
     window: windowKey,
     summary: await getSummary(since),
     timeseries: await getTimeseries(since, w.bucketMs),
+    downloads: await getDownloadMetrics(since, w.bucketMs),
     topIps: await getTopIps(since, 10),
     suspiciousIps: await getSuspiciousIps(since, 10),
     routes: await getRouteStats(since),

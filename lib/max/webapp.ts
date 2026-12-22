@@ -13,6 +13,11 @@ export interface MaxWebAppLaunch {
   maxUserId: string;
   chatId: string | null;
   startParam: string | null;
+  authDate: number;
+  user: Record<string, unknown>;
+  chat: Record<string, unknown> | null;
+  parameters: Record<string, string>;
+  initDataHash: string;
 }
 
 export class MaxWebAppValidationError extends Error {}
@@ -25,9 +30,9 @@ function decodeValue(value: string): string {
   }
 }
 
-function parseUser(value: string): { id?: unknown } {
+function parseUser(value: string): Record<string, unknown> {
   try {
-    const user = parseJson(value) as { id?: unknown };
+    const user = parseJson(value) as Record<string, unknown>;
     if (!user || typeof user !== "object") throw new Error("invalid");
     return user;
   } catch {
@@ -88,8 +93,9 @@ export function validateMaxInitData(initData: string): MaxWebAppLaunch {
   }
 
   let chatId: string | null = null;
+  let chat: Record<string, unknown> | null = null;
   if (params.has("chat")) {
-    const chat = parseUser(params.get("chat") ?? "");
+    chat = parseUser(params.get("chat") ?? "");
     chatId = typeof chat.id === "number" ? String(chat.id) : String(chat.id ?? "");
     if (!/^\d{1,20}$/.test(chatId)) {
       throw new MaxWebAppValidationError("Некорректный идентификатор чата MAX.");
@@ -100,5 +106,14 @@ export function validateMaxInitData(initData: string): MaxWebAppLaunch {
   if (startParam && startParam.length > 512) {
     throw new MaxWebAppValidationError("Слишком длинный стартовый параметр MAX.");
   }
-  return { maxUserId, chatId, startParam };
+  return {
+    maxUserId,
+    chatId,
+    startParam,
+    authDate,
+    user,
+    chat,
+    parameters: Object.fromEntries([...params].filter(([key]) => key !== "hash")),
+    initDataHash: crypto.createHash("sha256").update(initData).digest("hex"),
+  };
 }

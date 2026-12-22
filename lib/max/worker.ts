@@ -55,6 +55,7 @@ import {
   type MaxJobPatch,
   type MaxJobStatus,
 } from "@/lib/max/job-store";
+import { recordDownloadMetric } from "@/lib/download-metrics";
 import { estimateMaxProcessingTime, type MaxProcessingEstimate } from "@/lib/max/estimate";
 import { ensureMaxBotSchema, requireMaxDb } from "@/lib/max/schema";
 import { uploadMaxResumable } from "@/lib/max/upload";
@@ -326,6 +327,7 @@ async function runClaimedJob(
         lastError: null,
       });
       reporter.set("download", 0);
+      void recordDownloadMetric(job.id, "max");
       const result = await downloadVideoToMp4({
         config,
         jobId: job.id,

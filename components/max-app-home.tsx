@@ -8,12 +8,13 @@ import AuthForm from "@/components/auth-form";
 import PremiumModal from "@/components/premium-modal";
 import MaxAppStartParam from "@/components/max-app-start-param";
 import { RATES } from "@/lib/rates";
+import { MAX_CONSENT_TEXT } from "@/lib/max/terms";
 import type { PaymentProvider } from "@/lib/settings-store";
 
 type DocumentId = "agreement" | "privacy";
 
 interface LinkResponse {
-  email?: string;
+  email?: string | null;
   active?: boolean;
   accepted?: boolean;
   message?: string;
@@ -33,7 +34,7 @@ export default function MaxAppHome({
   const [email, setEmail] = useState(sessionEmail);
   const [active, setActive] = useState(initialActive);
   const [accepted, setAccepted] = useState<boolean | null>(null);
-  const [linkLoading, setLinkLoading] = useState(false);
+  const [linkLoading, setLinkLoading] = useState(!sessionEmail && !documentId);
   const [error, setError] = useState("");
   const [initData, setInitData] = useState("");
   const [payOpen, setPayOpen] = useState(false);
@@ -44,6 +45,7 @@ export default function MaxAppHome({
       (window as unknown as { WebApp?: { initData?: string } }).WebApp?.initData ||
       "";
     if (!resolvedData) {
+      setLinkLoading(false);
       setError("Запуск из MAX не подтверждён. Откройте мини-приложение через чат-бота.");
       return false;
     }
@@ -57,13 +59,17 @@ export default function MaxAppHome({
       });
       const body = (await response.json().catch(() => null)) as LinkResponse | null;
       if (!response.ok) throw new Error(body?.message || "Не удалось подтвердить аккаунт MAX.");
-      setEmail(String(body?.email ?? ""));
+      setEmail(body?.email || null);
       setActive(body?.active === true);
       setAccepted(body?.accepted === true);
       return true;
     } catch (cause) {
       setError(
-        cause instanceof Error ? cause.message : "Не удалось подтвердить аккаунт MAX. Повторите попытку.",
+        cause instanceof TypeError
+          ? "Проверьте интернет-соединение и попробуйте ещё раз."
+          : cause instanceof Error
+            ? cause.message
+            : "Не удалось подтвердить аккаунт MAX. Повторите попытку.",
       );
       return false;
     } finally {
@@ -79,14 +85,15 @@ export default function MaxAppHome({
       const data = webApp?.initData;
       if (data) {
         setInitData(data);
-        if (sessionEmail) void linkAccount(data);
+        void linkAccount(data);
         window.clearInterval(timer);
       } else if (attempts >= 100) {
+        setLinkLoading(false);
         window.clearInterval(timer);
       }
     }, 100);
     return () => window.clearInterval(timer);
-  }, [sessionEmail]);
+  }, []);
 
   async function acceptTerms() {
     setError("");
@@ -100,7 +107,13 @@ export default function MaxAppHome({
       if (!response.ok) throw new Error(body?.message || "Не удалось сохранить согласие.");
       setAccepted(true);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Не удалось сохранить согласие.");
+      setError(
+        cause instanceof TypeError
+          ? "Проверьте интернет-соединение и попробуйте ещё раз."
+          : cause instanceof Error
+            ? cause.message
+            : "Не удалось сохранить согласие.",
+      );
     }
   }
 
@@ -111,64 +124,41 @@ export default function MaxAppHome({
 
   return (
     <>
-      {documentId && <MaxAppStartParam documentId={documentId} />}
+      <MaxAppStartParam documentId={documentId} />
       <div className="max-app-topbar">
         <Link href="/max/app" className="max-app-brand">
           SaveTube
         </Link>
-        <Link href="https://max.ru/id511004795744_2_bot" className="text-sm">
-          Вернуться в чат
-        </Link>
-      </div>
-      <nav className="max-app-tabs" aria-label="Разделы SaveTube">
-        <Link href="/max/app" className={`max-app-tab ${!documentId ? "max-app-tab-active" : ""}`}>
+        <Link
+          href="/max/app"
+          className={`max-app-account ${!documentId ? "max-app-account-active" : ""}`}
+        >
           Аккаунт
         </Link>
-        <Link href="/max/app#rates" className="max-app-tab">
-          Тарифы
-        </Link>
-        <Link
-          href="/max/app?doc=agreement"
-          className={`max-app-tab ${documentId === "agreement" ? "max-app-tab-active" : ""}`}
-        >
-          Соглашение
-        </Link>
-        <Link
-          href="/max/app?doc=privacy"
-          className={`max-app-tab ${documentId === "privacy" ? "max-app-tab-active" : ""}`}
-        >
-          Конфиденциальность
-        </Link>
-      </nav>
+      </div>
 
       {documentId ? (
-        documentId === "privacy" ? <LegalPrivacyContent /> : <LegalAgreementContent />
+        <div className="max-app-document">
+          {documentId === "privacy" ? <LegalPrivacyContent /> : <LegalAgreementContent />}
+        </div>
       ) : (
-        <div className="space-y-6 py-6">
+        <div className="space-y-5 py-4">
           {error && (
-            <p className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+            <p className="rounded-xl border border-amber-800 bg-amber-950/30 p-4 text-sm text-amber-300">
               {error}
             </p>
           )}
 
           {accepted === false ? (
-            <section className="rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
-              <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Добро пожаловать!</h1>
-              <p className="mt-3 text-sm leading-6 text-zinc-600 dark:text-zinc-400">
-                Бот скачивает видео по ссылке. Нажимая «Принять и начать», вы соглашаетесь с офертой и политикой обработки данных.
+            <section className="rounded-2xl border border-zinc-800 bg-zinc-900 p-5">
+              <h1 className="text-xl font-bold text-zinc-100">Добро пожаловать!</h1>
+              <p className="mt-3 text-sm leading-6 text-zinc-400">
+                {MAX_CONSENT_TEXT}
               </p>
-              <div className="mt-4 flex flex-wrap gap-2 text-sm">
-                <Link href="/max/app?doc=agreement" className="max-app-tab">
-                  Соглашение
-                </Link>
-                <Link href="/max/app?doc=privacy" className="max-app-tab">
-                  Конфиденциальность
-                </Link>
-              </div>
               <button
                 onClick={() => void acceptTerms()}
                 disabled={!initData}
-                className="mt-4 flex h-12 w-full items-center justify-center rounded-lg bg-sky-600 px-6 font-semibold text-white transition hover:bg-sky-700 disabled:opacity-50"
+                className="mt-4 flex h-11 w-full items-center justify-center rounded-lg bg-sky-600 px-6 font-semibold text-white transition hover:bg-sky-700 disabled:opacity-50"
               >
                 Принять и начать
               </button>
@@ -176,19 +166,20 @@ export default function MaxAppHome({
           ) : (
             <>
               <section>
-                <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">
+                <h1 className="text-xl font-bold text-zinc-100">
                   {email ? "Аккаунт SaveTube" : "Вход в SaveTube"}
                 </h1>
                 {email ? (
-                  <div className="mt-4 rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
-                    <p className="break-all text-sm text-zinc-600 dark:text-zinc-400">{email}</p>
-                    <p className={`mt-2 text-sm font-semibold ${active ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400"}`}>
+                  <div className="mt-3 rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
+                    <p className="break-all text-sm text-zinc-400">{email}</p>
+                    <p className={`mt-2 text-sm font-semibold ${active ? "text-emerald-400" : "text-amber-400"}`}>
                       {active ? "Подписка активна" : "Активной подписки нет"}
                     </p>
-                    {linkLoading && <p className="mt-2 text-sm text-zinc-500">Проверяем связь с MAX…</p>}
                   </div>
+                ) : linkLoading ? (
+                  <p className="mt-3 text-sm text-zinc-400">Проверяем вход в MAX…</p>
                 ) : (
-                  <div className="mt-4 rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
+                  <div className="mt-3 rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
                     <AuthForm
                       onSuccess={async () => {
                         const linkedOk = await linkAccount(initData);
@@ -206,35 +197,33 @@ export default function MaxAppHome({
 
               <section id="rates" className="scroll-mt-4">
                 <div className="flex items-end justify-between gap-3">
-                  <h2 className="text-xl font-bold text-zinc-900 dark:text-zinc-100">Тарифы</h2>
+                  <h2 className="text-lg font-bold text-zinc-100">Тарифы</h2>
                   {active && <span className="text-sm text-zinc-500">Можно продлить</span>}
                 </div>
-                <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                <div className="mt-3 grid gap-2 sm:grid-cols-3">
                   {RATES.filter((rate) => !rate.hidden).map((rate, index) => (
                     <button
                       key={rate.title}
                       onClick={() => void openPayment()}
                       disabled={!email || linkLoading}
-                      className="rounded-xl border border-zinc-200 bg-white p-4 text-left transition hover:border-sky-500 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-sky-500 disabled:opacity-50"
+                      className="rounded-xl border border-zinc-800 bg-zinc-900 p-3 text-left transition hover:border-sky-500 disabled:opacity-50"
                     >
-                      <span className="block text-xl font-bold text-sky-700 dark:text-sky-400">
+                      <span className="block text-lg font-bold text-sky-400">
                         {rate.priceRub} ₽
                       </span>
-                      <span className="mt-1 block text-sm text-zinc-500 dark:text-zinc-400">
-                        {rate.title}
-                      </span>
-                      <span className="mt-2 block text-xs text-zinc-400">Тариф {index + 1}</span>
+                      <span className="block text-sm text-zinc-400">{rate.title}</span>
+                      <span className="mt-1 block text-xs text-zinc-400">Тариф {index + 1}</span>
                     </button>
                   ))}
                 </div>
                 <button
                   onClick={() => void openPayment()}
                   disabled={!email || linkLoading}
-                  className="mt-4 flex h-12 w-full items-center justify-center rounded-lg bg-sky-600 px-6 font-semibold text-white transition hover:bg-sky-700 disabled:opacity-50"
+                  className="mt-3 flex h-11 w-full items-center justify-center rounded-lg bg-sky-600 px-6 font-semibold text-white transition hover:bg-sky-700 disabled:opacity-50"
                 >
                   {active ? "Продлить или сменить тариф" : "Выбрать подписку"}
                 </button>
-                <p className="mt-2 text-xs leading-5 text-zinc-500 dark:text-zinc-400">
+                <p className="mt-2 text-xs leading-5 text-zinc-400">
                   Одна подписка действует на сайте, в миниаппе и в чат-боте MAX.
                 </p>
               </section>
@@ -242,6 +231,11 @@ export default function MaxAppHome({
           )}
         </div>
       )}
+
+      <nav className="max-app-legal" aria-label="Документы">
+        <Link href="/max/app?doc=agreement">Пользовательское соглашение</Link>
+        <Link href="/max/app?doc=privacy">Политика конфиденциальности</Link>
+      </nav>
 
       <PremiumModal
         open={payOpen}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { trackSiteDownload } from "@/lib/download-tracking";
 import { useRouter } from "next/navigation";
 import {
   CircleAlert,
@@ -285,6 +286,7 @@ export default function PlaylistDownloadForm({
           qualityLabel: prepared.qualityLabel,
           progress: 0,
         });
+        trackSiteDownload();
         const blob = await downloadSegments({
           segments: prepared.segments,
           token: prepared.token,

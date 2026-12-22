@@ -12,10 +12,13 @@ function documentId(value: string | string[] | undefined): "agreement" | "privac
 export default async function MaxAppPage({
   searchParams,
 }: {
-  searchParams: Promise<{ doc?: string | string[] }>;
+  searchParams: Promise<{
+    doc?: string | string[];
+    WebAppStartParam?: string | string[];
+  }>;
 }) {
   const params = await searchParams;
-  const current = documentId(params.doc);
+  const current = documentId(params.doc) ?? documentId(params.WebAppStartParam);
   const session = await getSession();
   const user = session.userId && !session.auto ? await findUserById(session.userId) : null;
   const verified = Boolean(user && session.email && user.email === session.email.toLowerCase());

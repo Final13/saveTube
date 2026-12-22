@@ -1,10 +1,13 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
-const DOCUMENTS = new Set(["agreement", "privacy"]);
+type DocumentId = "agreement" | "privacy";
+const START_PARAMS = new Set(["account", "agreement", "privacy"]);
 
-export default function MaxLegalStartParam({ documentId }: { documentId: string }) {
+export default function MaxAppStartParam({ documentId }: { documentId?: DocumentId }) {
+  const initialDocumentId = useRef(documentId);
+
   useEffect(() => {
     let attempts = 0;
     const applyStartParam = () => {
@@ -14,9 +17,12 @@ export default function MaxLegalStartParam({ documentId }: { documentId: string 
         }
       ).WebApp;
       const startParam = webApp?.initDataUnsafe?.start_param;
-      if (!startParam || !DOCUMENTS.has(startParam)) return false;
-      if (startParam !== documentId) {
-        window.location.replace(`/max/app?doc=${startParam}`);
+      if (!startParam || !START_PARAMS.has(startParam)) return false;
+      const targetDocument = DOCUMENTS.has(startParam) ? (startParam as DocumentId) : undefined;
+      if (targetDocument !== initialDocumentId.current) {
+        window.location.replace(
+          targetDocument ? `/max/app?doc=${targetDocument}` : "/max/app",
+        );
       }
       return true;
     };
@@ -27,7 +33,9 @@ export default function MaxLegalStartParam({ documentId }: { documentId: string 
       if (applyStartParam() || attempts >= 100) window.clearInterval(timer);
     }, 100);
     return () => window.clearInterval(timer);
-  }, [documentId]);
+  }, []);
 
   return null;
 }
+
+const DOCUMENTS = new Set(["agreement", "privacy"]);

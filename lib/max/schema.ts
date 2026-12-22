@@ -5,6 +5,8 @@ export function maxTables() {
   return {
     identities: `${prefix}max_identities`,
     consents: `${prefix}max_consents`,
+    consentEvents: `${prefix}max_consent_events`,
+    consentIdentityLinks: `${prefix}max_consent_identity_links`,
     linkTickets: `${prefix}max_link_tickets`,
     updates: `${prefix}max_updates`,
     jobs: `${prefix}max_jobs`,
@@ -34,6 +36,29 @@ export function ensureMaxBotSchema(): Promise<void> {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
       await db.query(`
+        CREATE TABLE IF NOT EXISTS ${tables.consentEvents} (
+          event_id CHAR(36) NOT NULL,
+          event_key VARCHAR(128) NOT NULL,
+          max_user_id VARCHAR(64) NOT NULL,
+          app_user_id CHAR(36) NULL,
+          chat_id VARCHAR(64) NULL,
+          terms_version VARCHAR(32) NOT NULL,
+          source VARCHAR(16) NOT NULL,
+          callback_id VARCHAR(256) NULL,
+          request_ip VARCHAR(45) NULL,
+          user_agent VARCHAR(512) NULL,
+          profile_json MEDIUMTEXT NULL,
+          chat_json MEDIUMTEXT NULL,
+          consent_text TEXT NOT NULL,
+          evidence_json MEDIUMTEXT NOT NULL,
+          accepted_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+          PRIMARY KEY (event_id),
+          UNIQUE KEY uq_max_consent_events_key (event_key),
+          KEY idx_max_consent_events_user (max_user_id, accepted_at),
+          KEY idx_max_consent_events_version (terms_version, accepted_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+      await db.query(`
         CREATE TABLE IF NOT EXISTS ${tables.identities} (
           max_user_id VARCHAR(64) NOT NULL,
           chat_id VARCHAR(64) NOT NULL,
@@ -45,6 +70,35 @@ export function ensureMaxBotSchema(): Promise<void> {
           KEY idx_max_identities_chat (chat_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS ${tables.consentIdentityLinks} (
+          event_id CHAR(36) NOT NULL,
+          max_user_id VARCHAR(64) NOT NULL,
+          app_user_id CHAR(36) NOT NULL,
+          email VARCHAR(255) NOT NULL,
+          resolved_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+          PRIMARY KEY (event_id),
+          KEY idx_max_consent_links_max_user (max_user_id, resolved_at),
+          KEY idx_max_consent_links_app_user (app_user_id, resolved_at),
+          KEY idx_max_consent_links_email (email)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+      const appUsers = `${tablePrefix()}app_users`;
+      const appUsersExists = (await db.query(
+        `SELECT 1 FROM information_schema.TABLES
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? LIMIT 1`,
+        [appUsers],
+      )) as unknown[];
+      if (appUsersExists.length) {
+        await db.query(
+          `INSERT IGNORE INTO ${tables.consentIdentityLinks}
+           (event_id, max_user_id, app_user_id, email)
+           SELECT consent.event_id, consent.max_user_id, users.id, users.email
+           FROM ${tables.consentEvents} AS consent
+           LEFT JOIN ${tables.identities} AS identity ON identity.max_user_id = consent.max_user_id
+           JOIN ${appUsers} AS users ON users.id = COALESCE(consent.app_user_id, identity.app_user_id)`,
+        );
+      }
       await db.query(`
         CREATE TABLE IF NOT EXISTS ${tables.linkTickets} (
           ticket_hash CHAR(64) NOT NULL,

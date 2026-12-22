@@ -16,6 +16,7 @@ import {
   MAX_ACCEPT_TERMS_CALLBACK,
 } from "@/lib/max/consent";
 import type { MaxProcessingEstimate } from "@/lib/max/estimate";
+import { MAX_CONSENT_TEXT } from "@/lib/max/terms";
 import {
   createMaxLinkTicket,
   findMaxIdentity,
@@ -67,7 +68,7 @@ function webAppName(): string {
   );
 }
 
-function cabinetButton(text = "Кабинет и оплата в MAX"): MaxButton {
+function cabinetButton(text = "Через Max"): MaxButton {
   return { type: "open_app", text, web_app: webAppName(), payload: "account" };
 }
 
@@ -82,10 +83,7 @@ function legalDocumentButton(documentId: "agreement" | "privacy"): MaxButton {
 
 async function sendTermsPrompt(maxUserId: string): Promise<void> {
   await sendMaxMessage(maxUserId, {
-    text: [
-      "Добро пожаловать!",
-      "Бот скачивает видео по ссылке. Нажимая «✅ Принять и начать», вы соглашаетесь с офертой и политикой обработки данных.",
-    ].join("\n\n"),
+    text: ["Добро пожаловать!", MAX_CONSENT_TEXT].join("\n\n"),
     attachments: [
       {
         type: "inline_keyboard",
@@ -131,7 +129,7 @@ async function sendLinkPrompt(maxUserId: string, chatId: string): Promise<void> 
             [
               {
                 type: "link",
-                text: "Войти и привязать на сайте",
+                text: "Через сайт",
                 url: `${SITE_URL}/max/connect?ticket=${encodeURIComponent(ticket)}`,
               },
             ],
@@ -226,7 +224,7 @@ async function handleUrl(
                 [
                   {
                     type: "link" as const,
-                    text: "Войти через сайт",
+                    text: "Через сайт",
                     url: `${SITE_URL}/max/connect?ticket=${encodeURIComponent(ticket)}`,
                   },
                 ],
@@ -451,7 +449,15 @@ async function handleCallback(update: MaxInboxUpdate, controls: MaxWorkerControl
     return;
   }
   if (context.callbackPayload === MAX_ACCEPT_TERMS_CALLBACK) {
-    await acceptMaxTerms(context.maxUserId);
+    await acceptMaxTerms(context.maxUserId, {
+      source: "chat",
+      eventKey: update.key,
+      chatId: context.chatId,
+      callbackId: context.callbackId,
+      profile: update.payload.callback?.user ?? null,
+      chat: update.payload.message?.recipient ?? null,
+      payload: update.payload,
+    });
     await answerMaxCallback(context.callbackId, "Условия приняты. Можно начинать!");
     const identity = await findMaxIdentity(context.maxUserId);
     const chatId = context.chatId ?? identity?.chatId;

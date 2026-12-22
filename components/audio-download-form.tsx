@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { trackSiteDownload } from "@/lib/download-tracking";
 import {
   BadgeCheck,
   CircleAlert,
@@ -332,6 +333,7 @@ export default function AudioDownloadForm({
     setProcessing(false);
     setProcessingProgress(0);
     window.dispatchEvent(new Event("savetube-download-started"));
+    trackSiteDownload();
     setSlotStates(Array.from({ length: threadsRef.current }, () => "idle"));
     busySlotsRef.current = new Set();
 

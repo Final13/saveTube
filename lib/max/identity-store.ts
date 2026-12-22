@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { findUserById, type AppUser } from "@/lib/auth/user-store";
 import { hasActiveSubscription } from "@/lib/payments-store";
+import { resolveMaxConsentIdentitiesQuery } from "@/lib/max/consent-links";
 import { ensureMaxBotSchema, maxTables, requireMaxDb } from "@/lib/max/schema";
 
 const LINK_TICKET_TTL_MS = 15 * 60 * 1000;
@@ -141,6 +142,10 @@ export async function consumeMaxLinkTicket(
         [result.maxUserId, result.chatId, user.id],
       ];
     })
+    .query(() => {
+      if (!result) throw new MaxLinkError("Ссылка привязки недействительна.");
+      return resolveMaxConsentIdentitiesQuery(result.maxUserId, user.id);
+    })
     .query(`UPDATE ${maxTables().linkTickets} SET consumed_at = NOW(3) WHERE ticket_hash = ?`, [
       hashTicket(ticket),
     ])
@@ -187,6 +192,10 @@ export async function linkMaxVerifiedIdentity(input: {
          ON DUPLICATE KEY UPDATE chat_id = VALUES(chat_id), app_user_id = VALUES(app_user_id)`,
         [input.maxUserId, chatId, input.appUserId],
       ];
+    })
+    .query(() => {
+      if (!result) throw new MaxLinkError("Не удалось привязать аккаунт MAX.");
+      return resolveMaxConsentIdentitiesQuery(result.maxUserId, input.appUserId);
     })
     .commit();
   if (!result) throw new MaxLinkError("Не удалось привязать аккаунт MAX.");
