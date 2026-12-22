@@ -138,7 +138,7 @@ export async function handleMaxChatLoginText(input: {
         return {
           handled: true,
           kind: "sent",
-          text: `Код для ${email} уже отправлен. Проверьте почту и отправьте 6-значный код сюда. Если письмо не пришло, повторите запрос через минуту.`,
+          text: `Код для ${email} уже отправлен. Шаг 2 из 2: отправьте сюда 6-значный код. Если письмо не пришло, повторите запрос через минуту.`,
           email,
         };
       }
@@ -159,7 +159,7 @@ export async function handleMaxChatLoginText(input: {
       return {
         handled: true,
         kind: "sent",
-        text: `Код отправлен на ${email}. Он действует 5 минут — отправьте его сюда одним сообщением.`,
+        text: `Код отправлен на ${email}. Шаг 2 из 2: отправьте сюда 6-значный код. Он действует 5 минут.`,
         email,
       };
     }

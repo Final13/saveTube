@@ -50,6 +50,12 @@ export interface MaxWorkerControls {
 
 export class MaxAccessError extends Error {}
 
+const MAX_CHAT_LOGIN_CALLBACK = "login:max";
+
+function chatLoginButton(): MaxButton {
+  return { type: "callback", text: "Через Max", payload: MAX_CHAT_LOGIN_CALLBACK };
+}
+
 function ratesText(): string {
   return RATES.filter((rate) => !rate.hidden)
     .map((rate) => `• ${rate.title} — ${rate.priceRub} ₽`)
@@ -133,6 +139,7 @@ async function sendLinkPrompt(maxUserId: string, chatId: string): Promise<void> 
                 url: `${SITE_URL}/max/connect?ticket=${encodeURIComponent(ticket)}`,
               },
             ],
+            [chatLoginButton()],
           ],
         },
       },
@@ -227,6 +234,7 @@ async function handleUrl(
                     url: `${SITE_URL}/max/connect?ticket=${encodeURIComponent(ticket)}`,
                   },
                 ],
+                [chatLoginButton()],
               ],
             },
           },
@@ -460,6 +468,24 @@ async function handleCallback(update: MaxInboxUpdate, controls: MaxWorkerControl
     const identity = await findMaxIdentity(context.maxUserId);
     const chatId = context.chatId ?? identity?.chatId;
     if (chatId) await handleStart(context.maxUserId, chatId);
+    await completeMaxUpdate(update.key, update.leaseOwner);
+    return;
+  }
+  if (context.callbackPayload === MAX_CHAT_LOGIN_CALLBACK) {
+    if (!(await hasAcceptedMaxTerms(context.maxUserId))) {
+      await answerMaxCallback(context.callbackId, "Сначала примите условия использования.");
+      await sendTermsPrompt(context.maxUserId);
+    } else {
+      await clearMaxChatLoginSafe(context.maxUserId);
+      await answerMaxCallback(context.callbackId, "Шаг 1 из 2: отправьте email в чат.");
+      await sendMaxMessage(context.maxUserId, {
+        text: [
+          "Вход через MAX — 2 шага:",
+          "Шаг 1 из 2: отправьте email от аккаунта SaveTube.",
+          "Шаг 2 из 2: когда придёт письмо, отправьте сюда 6-значный код.",
+        ].join("\n\n"),
+      });
+    }
     await completeMaxUpdate(update.key, update.leaseOwner);
     return;
   }
