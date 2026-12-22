@@ -4,6 +4,7 @@ export function maxTables() {
   const prefix = tablePrefix();
   return {
     identities: `${prefix}max_identities`,
+    consents: `${prefix}max_consents`,
     linkTickets: `${prefix}max_link_tickets`,
     updates: `${prefix}max_updates`,
     jobs: `${prefix}max_jobs`,
@@ -23,6 +24,15 @@ export function ensureMaxBotSchema(): Promise<void> {
     schemaPromise = (async () => {
       const db = requireMaxDb();
       const tables = maxTables();
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS ${tables.consents} (
+          max_user_id VARCHAR(64) NOT NULL,
+          terms_version VARCHAR(32) NOT NULL,
+          accepted_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+          PRIMARY KEY (max_user_id),
+          KEY idx_max_consents_version (terms_version)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
       await db.query(`
         CREATE TABLE IF NOT EXISTS ${tables.identities} (
           max_user_id VARCHAR(64) NOT NULL,

@@ -140,7 +140,15 @@ export default function PremiumModal({
       const res = await fetch(`/api/payment?${query}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Ошибка сервера, попробуйте позднее");
-      window.open(data.url, "_blank");
+      const webApp = (window as unknown as { WebApp?: { openLink?: (url: string) => void } }).WebApp;
+      let openedInMax = false;
+      if (typeof webApp?.openLink === "function") {
+        try {
+          webApp.openLink(String(data.url));
+          openedInMax = true;
+        } catch {}
+      }
+      if (!openedInMax) window.open(data.url, "_blank");
       setScreen("wait");
       startPolling(data.payment_id, bindEmail);
     } catch (e) {

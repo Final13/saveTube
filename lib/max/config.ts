@@ -4,6 +4,7 @@ export const MAX_API_BASE_URL = "https://platform-api2.max.ru";
 
 export const MAX_BOT_COMMANDS = [
   { name: "start", description: "Привязать аккаунт и проверить доступ" },
+  { name: "login", description: "Войти по email и коду из письма" },
   { name: "rates", description: "Тарифы и оформление подписки" },
   { name: "status", description: "Аккаунт и статус подписки" },
   { name: "help", description: "Как скачать видео RuTube" },

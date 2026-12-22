@@ -5,7 +5,7 @@ import { getMysqlClient, tablePrefix } from "@/lib/mysql";
 // WordPress-совместимая, там может быть wp_users от самого WordPress).
 // Паролей нет: вход по одноразовому коду из письма (OTP в Redis, см.
 // /api/auth/request-code). Колонка password_hash осталась от старой модели
-// и игнорируется (мигрирована в NULL, в INSERT не участвует).
+// и игнорируется (мигрирована в NULL, в INSERT не участвует). Общие OTP-операции — lib/auth/otp.ts.
 
 export interface AppUser {
   id: string;

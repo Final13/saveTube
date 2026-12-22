@@ -1,12 +1,21 @@
 "use client";
 
 import Script from "next/script";
+import { usePathname } from "next/navigation";
 import { ymId } from "@/lib/metrika";
 
 // Яндекс.Метрика — сниппет 1:1 с оригинального сайта (ya.html), id счётчика из env.
 // lazyOnload — не блокирует загрузку; стаб-очередь ym.a в lib/metrika.ts ловит ранние цели.
 export default function Metrika() {
-  if (!ymId) return null;
+  const pathname = usePathname();
+  if (
+    !ymId ||
+    pathname === "/max/app" ||
+    pathname.startsWith("/max/app/") ||
+    pathname.startsWith("/max/legal")
+  ) {
+    return null;
+  }
   return (
     <>
       <Script id="yandex-metrika" strategy="lazyOnload">

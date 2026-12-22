@@ -149,6 +149,52 @@ export async function consumeMaxLinkTicket(
   return result;
 }
 
+export async function linkMaxVerifiedIdentity(input: {
+  maxUserId: string;
+  chatId: string | null;
+  appUserId: string;
+}): Promise<MaxIdentity> {
+  await ensureMaxBotSchema();
+  const db = requireMaxDb();
+  let result: MaxIdentity | null = null;
+  await db.transaction()
+    .query(
+      `SELECT max_user_id, chat_id, app_user_id FROM ${maxTables().identities}
+       WHERE max_user_id = ? OR app_user_id = ? FOR UPDATE`,
+      [input.maxUserId, input.appUserId],
+    )
+    .query((rows: Array<Record<string, unknown>>) => {
+      let chatId = input.chatId;
+      for (const row of rows) {
+        const identity = parseIdentity(row);
+        if (
+          identity.maxUserId === input.maxUserId &&
+          identity.appUserId &&
+          identity.appUserId !== input.appUserId
+        ) {
+          throw new MaxLinkError("Этот аккаунт MAX уже привязан. Сначала выполните /unlink в MAX.");
+        }
+        if (identity.appUserId === input.appUserId && identity.maxUserId !== input.maxUserId) {
+          throw new MaxLinkError("Этот аккаунт SaveTube уже привязан к другому пользователю MAX.");
+        }
+        if (identity.maxUserId === input.maxUserId && !chatId) chatId = identity.chatId;
+      }
+      if (!chatId) throw new MaxLinkError("Не удалось определить чат MAX.");
+      result = { maxUserId: input.maxUserId, chatId, appUserId: input.appUserId };
+      return [
+        `INSERT INTO ${maxTables().identities} (max_user_id, chat_id, app_user_id)
+         VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE chat_id = VALUES(chat_id), app_user_id = VALUES(app_user_id)`,
+        [input.maxUserId, chatId, input.appUserId],
+      ];
+    })
+    .commit();
+  if (!result) throw new MaxLinkError("Не удалось привязать аккаунт MAX.");
+  return result;
+}
+
+export const linkMaxWebAppIdentity = linkMaxVerifiedIdentity;
+
 export async function unlinkMaxIdentity(maxUserId: string): Promise<void> {
   await ensureMaxBotSchema();
   const tables = maxTables();

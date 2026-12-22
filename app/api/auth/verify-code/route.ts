@@ -1,16 +1,20 @@
 import { getRedisClient } from "@/lib/redis";
-import { createUser, findUserByEmail } from "@/lib/auth/user-store";
+import {
+  CODE_REGEX,
+  EMAIL_REGEX,
+  normalizeEmail,
+  verifyOtpUser,
+} from "@/lib/auth/otp";
 import { setSession } from "@/lib/auth/session";
 import { getClientIp, rateLimit } from "@/lib/rate-limit";
 import { trackRequest } from "@/lib/metrics";
 
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const CODE_REGEX = /^\d{6}$/;
 const RATE_LIMIT_PER_MINUTE = 5;
 
 // Вход/регистрация по одноразовому коду: код верен — юзер есть? вход :
 // создаём юзера; ставим сессию на год; код удаляем (одноразовый).
 // Код неверен/просрочен — 400 с expired:true (фронт предлагает выслать код повторно).
+// После 10 неверных попыток общий OTP аннулируется в lib/auth/otp.ts.
 async function handlePost(request: Request) {
   const ip = getClientIp(request);
   if (!rateLimit(`auth-verify-code:${ip}`, RATE_LIMIT_PER_MINUTE, 60_000)) {
@@ -24,7 +28,7 @@ async function handlePost(request: Request) {
   let code: string;
   try {
     const body = await request.json();
-    email = String(body?.email ?? "").trim().toLowerCase();
+    email = normalizeEmail(body?.email);
     code = String(body?.code ?? "").trim();
   } catch {
     return Response.json({ message: "Некорректный запрос." }, { status: 400 });
@@ -34,24 +38,16 @@ async function handlePost(request: Request) {
     return Response.json({ message: "Укажите E-Mail и код из письма." }, { status: 400 });
   }
 
-  const redis = getRedisClient();
-  if (!redis) {
+  if (!getRedisClient()) {
     return Response.json({ message: "Сервис временно недоступен." }, { status: 503 });
   }
 
-  const stored = await redis.get(`otp:${email}`);
-  if (!stored || stored !== code) {
+  const user = await verifyOtpUser(email, code);
+  if (!user) {
     return Response.json(
       { message: "Код недействителен или просрочен.", expired: true },
       { status: 400 },
     );
-  }
-  await redis.del(`otp:${email}`);
-
-  let user = await findUserByEmail(email);
-  if (!user) {
-    const id = await createUser({ email });
-    user = { id, email, created_at: Date.now() };
   }
 
   await setSession({ id: user.id, email: user.email });

@@ -91,12 +91,17 @@ export async function heartbeatMaxUpdate(key: string, owner: string): Promise<vo
   );
 }
 
-export async function completeMaxUpdate(key: string, owner: string): Promise<void> {
+export async function completeMaxUpdate(
+  key: string,
+  owner: string,
+  sanitizedPayload?: Record<string, any>,
+): Promise<void> {
   await requireMaxDb().query(
     `UPDATE ${maxTables().updates} SET status = 'done', processed_at = NOW(3),
-       lease_owner = NULL, lease_until = NULL, last_error = NULL
+       lease_owner = NULL, lease_until = NULL, last_error = NULL,
+       payload_json = COALESCE(?, payload_json)
      WHERE update_key = ? AND lease_owner = ? AND status = 'processing'`,
-    [key, owner],
+    [sanitizedPayload ? JSON.stringify(sanitizedPayload) : null, key, owner],
   );
 }
 

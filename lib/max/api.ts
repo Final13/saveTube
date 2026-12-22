@@ -1,7 +1,9 @@
 import { MAX_API_BASE_URL, getMaxBotToken } from "@/lib/max/config";
 
 export type MaxButton =
-  { type: "callback"; text: string; payload: string } | { type: "link"; text: string; url: string };
+  | { type: "callback"; text: string; payload: string }
+  | { type: "link"; text: string; url: string }
+  | { type: "open_app"; text: string; web_app: string; payload?: string };
 
 export type MaxAttachment =
   | { type: "inline_keyboard"; payload: { buttons: MaxButton[][] } }

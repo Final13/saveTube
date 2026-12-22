@@ -82,7 +82,7 @@ export async function sendOtpEmail(data: { to: string; code: string }) {
     html: `<div style="max-width:480px;margin:0 auto;font-family:Arial,sans-serif;color:#333;text-align:center">
       <p style="font-size:24px;margin:24px 0">Код для входа</p>
       <p style="font-size:40px;font-weight:700;letter-spacing:8px;margin:0 0 16px">${escapeHtml(data.code)}</p>
-      <p style="font-size:16px;line-height:1.6;margin:0 0 24px">Введите этот код на странице входа Save-Tube. Код действует 5 минут.</p>
+      <p style="font-size:16px;line-height:1.6;margin:0 0 24px">Введите этот код на странице входа Save-Tube или в диалоге с нашим ботом в MAX. Код действует 5 минут.</p>
       <p style="font-size:14px;color:#666;margin-top:24px">Если вы не запрашивали код, просто проигнорируйте это письмо.</p>
     </div>`,
   });
