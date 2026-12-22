@@ -10,6 +10,7 @@ export interface MaxIdentity {
   maxUserId: string;
   chatId: string;
   appUserId: string | null;
+  unlinkedAt: number | null;
 }
 
 export class MaxLinkError extends Error {}
@@ -23,6 +24,7 @@ function parseIdentity(row: Record<string, unknown>): MaxIdentity {
     maxUserId: String(row.max_user_id),
     chatId: String(row.chat_id),
     appUserId: row.app_user_id ? String(row.app_user_id) : null,
+    unlinkedAt: row.unlinked_ms === null || row.unlinked_ms === undefined ? null : Number(row.unlinked_ms),
   };
 }
 
@@ -38,8 +40,8 @@ export async function touchMaxIdentity(maxUserId: string, chatId: string): Promi
 export async function findMaxIdentity(maxUserId: string): Promise<MaxIdentity | null> {
   await ensureMaxBotSchema();
   const rows = (await requireMaxDb().query(
-    `SELECT max_user_id, chat_id, app_user_id FROM ${maxTables().identities}
-     WHERE max_user_id = ? LIMIT 1`,
+    `SELECT max_user_id, chat_id, app_user_id, UNIX_TIMESTAMP(unlinked_at) * 1000 AS unlinked_ms
+     FROM ${maxTables().identities} WHERE max_user_id = ? LIMIT 1`,
     [maxUserId],
   )) as Array<Record<string, unknown>>;
   return rows[0] ? parseIdentity(rows[0]) : null;
@@ -48,8 +50,8 @@ export async function findMaxIdentity(maxUserId: string): Promise<MaxIdentity | 
 export async function findMaxIdentityByAppUser(appUserId: string): Promise<MaxIdentity | null> {
   await ensureMaxBotSchema();
   const rows = (await requireMaxDb().query(
-    `SELECT max_user_id, chat_id, app_user_id FROM ${maxTables().identities}
-     WHERE app_user_id = ? LIMIT 1`,
+    `SELECT max_user_id, chat_id, app_user_id, UNIX_TIMESTAMP(unlinked_at) * 1000 AS unlinked_ms
+     FROM ${maxTables().identities} WHERE app_user_id = ? LIMIT 1`,
     [appUserId],
   )) as Array<Record<string, unknown>>;
   return rows[0] ? parseIdentity(rows[0]) : null;
@@ -89,6 +91,7 @@ export async function getMaxLinkTicket(ticket: string): Promise<MaxIdentity | nu
     maxUserId: String(row.max_user_id),
     chatId: String(row.chat_id),
     appUserId: null,
+    unlinkedAt: null,
   };
 }
 
@@ -117,6 +120,7 @@ export async function consumeMaxLinkTicket(
         maxUserId: String(row.max_user_id),
         chatId: String(row.chat_id),
         appUserId: user.id,
+        unlinkedAt: null,
       };
       return [
         `SELECT max_user_id, chat_id, app_user_id FROM ${maxTables().identities}
@@ -138,7 +142,7 @@ export async function consumeMaxLinkTicket(
       return [
         `INSERT INTO ${maxTables().identities} (max_user_id, chat_id, app_user_id)
          VALUES (?, ?, ?)
-         ON DUPLICATE KEY UPDATE chat_id = VALUES(chat_id), app_user_id = VALUES(app_user_id)`,
+         ON DUPLICATE KEY UPDATE chat_id = VALUES(chat_id), app_user_id = VALUES(app_user_id), unlinked_at = NULL`,
         [result.maxUserId, result.chatId, user.id],
       ];
     })
@@ -185,11 +189,11 @@ export async function linkMaxVerifiedIdentity(input: {
         if (identity.maxUserId === input.maxUserId && !chatId) chatId = identity.chatId;
       }
       if (!chatId) throw new MaxLinkError("Не удалось определить чат MAX.");
-      result = { maxUserId: input.maxUserId, chatId, appUserId: input.appUserId };
+      result = { maxUserId: input.maxUserId, chatId, appUserId: input.appUserId, unlinkedAt: null };
       return [
         `INSERT INTO ${maxTables().identities} (max_user_id, chat_id, app_user_id)
          VALUES (?, ?, ?)
-         ON DUPLICATE KEY UPDATE chat_id = VALUES(chat_id), app_user_id = VALUES(app_user_id)`,
+         ON DUPLICATE KEY UPDATE chat_id = VALUES(chat_id), app_user_id = VALUES(app_user_id), unlinked_at = NULL`,
         [input.maxUserId, chatId, input.appUserId],
       ];
     })
@@ -208,7 +212,7 @@ export async function unlinkMaxIdentity(maxUserId: string): Promise<void> {
   await ensureMaxBotSchema();
   const tables = maxTables();
   await requireMaxDb().transaction()
-    .query(`UPDATE ${tables.identities} SET app_user_id = NULL WHERE max_user_id = ?`, [maxUserId])
+    .query(`UPDATE ${tables.identities} SET app_user_id = NULL, unlinked_at = NOW(3) WHERE max_user_id = ?`, [maxUserId])
     .query(
       `UPDATE ${tables.jobs} SET status = 'cancelled', lease_owner = NULL, lease_until = NULL,
        completed_at = NOW(3), last_error = 'Аккаунт MAX отвязан.'

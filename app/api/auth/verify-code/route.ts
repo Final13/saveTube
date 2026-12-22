@@ -50,7 +50,7 @@ async function handlePost(request: Request) {
     );
   }
 
-  await setSession({ id: user.id, email: user.email });
+  await setSession({ id: user.id, email: user.email }, { verifiedAt: Date.now() });
   return Response.json({ ok: true, email: user.email });
 }
 

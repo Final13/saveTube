@@ -9,6 +9,8 @@ export interface SessionData {
   email?: string;
   /** true — сессия создана авто-регистрацией при покупке (не явным входом по коду) */
   auto?: boolean;
+  /** Unix ms последнего явного входа по OTP */
+  verifiedAt?: number;
 }
 
 const ONE_YEAR_SECONDS = 60 * 60 * 24 * 365;
@@ -36,11 +38,15 @@ export async function getSession(): Promise<IronSession<SessionData>> {
   return getIronSession<SessionData>(cookieStore, getSessionOptions());
 }
 
-export async function setSession(user: { id: string; email: string }, opts?: { auto?: boolean }) {
+export async function setSession(
+  user: { id: string; email: string },
+  opts?: { auto?: boolean; verifiedAt?: number },
+) {
   const session = await getSession();
   session.userId = user.id;
   session.email = user.email;
   session.auto = opts?.auto === true;
+  session.verifiedAt = opts?.verifiedAt;
   await session.save();
 }
 

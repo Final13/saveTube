@@ -66,6 +66,7 @@ export function ensureMaxBotSchema(): Promise<void> {
           chat_id VARCHAR(64) NOT NULL,
           app_user_id CHAR(36) NULL,
           referrer VARCHAR(16) NULL,
+          unlinked_at DATETIME(3) NULL,
           created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
           updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
           PRIMARY KEY (max_user_id),
@@ -192,6 +193,7 @@ export function ensureMaxBotSchema(): Promise<void> {
       const requiredColumns = [
         ...requiredJobColumns.map((column) => ({ ...column, table: tables.jobs })),
         { table: tables.identities, name: "referrer", definition: "VARCHAR(16) NULL AFTER app_user_id" },
+        { table: tables.identities, name: "unlinked_at", definition: "DATETIME(3) NULL AFTER referrer" },
         { table: tables.consentEvents, name: "referrer", definition: "VARCHAR(16) NULL AFTER source" },
       ];
       for (const column of requiredColumns) {

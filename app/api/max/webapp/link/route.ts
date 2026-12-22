@@ -11,6 +11,8 @@ import {
 } from "@/lib/max/identity-store";
 import { validateMaxInitData, MaxWebAppValidationError } from "@/lib/max/webapp";
 
+const MAX_LINK_OTP_AGE_MS = 10 * 60 * 1000;
+
 async function handlePost(request: Request): Promise<Response> {
   try {
     const body = (await request.json()) as { initData?: unknown };
@@ -32,12 +34,20 @@ async function handlePost(request: Request): Promise<Response> {
       await unlinkMaxIdentity(launch.maxUserId);
     }
 
+    const verifiedAt = session.verifiedAt;
+    const hasFreshOtp =
+      typeof verifiedAt === "number" &&
+      Number.isSafeInteger(verifiedAt) &&
+      verifiedAt >= Date.now() - MAX_LINK_OTP_AGE_MS &&
+      verifiedAt <= Date.now() + 300_000 &&
+      (!access.identity?.unlinkedAt || verifiedAt >= access.identity.unlinkedAt);
+
     let user = access.user;
     if (user) {
       if (verifiedSessionUser?.id !== user.id || session.auto) {
         await setSession({ id: user.id, email: user.email });
       }
-    } else if (verifiedSessionUser) {
+    } else if (verifiedSessionUser && hasFreshOtp) {
       await linkMaxWebAppIdentity({
         maxUserId: launch.maxUserId,
         chatId: launch.chatId,
