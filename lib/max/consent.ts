@@ -41,13 +41,15 @@ export async function acceptMaxTerms(
   const eventId = crypto.randomUUID();
   const eventKey = `${evidence.source}:${MAX_TERMS_VERSION}:${evidence.eventKey}`;
   let appUserId: string | null = null;
+  let referrer: string | null = null;
   let chatId = evidence.chatId;
   await db.transaction()
-    .query(`SELECT chat_id, app_user_id FROM ${tables.identities} WHERE max_user_id = ? LIMIT 1 FOR UPDATE`, [
+    .query(`SELECT chat_id, app_user_id, referrer FROM ${tables.identities} WHERE max_user_id = ? LIMIT 1 FOR UPDATE`, [
       maxUserId,
     ])
     .query((rows: Array<Record<string, unknown>>) => {
       appUserId = rows[0]?.app_user_id ? String(rows[0].app_user_id) : null;
+      referrer = rows[0]?.referrer ? String(rows[0].referrer) : null;
       chatId ??= rows[0]?.chat_id ? String(rows[0].chat_id) : null;
       return [
         `INSERT INTO ${tables.consents} (max_user_id, terms_version)
@@ -58,9 +60,9 @@ export async function acceptMaxTerms(
     })
     .query(() => [
       `INSERT IGNORE INTO ${tables.consentEvents}
-       (event_id, event_key, max_user_id, app_user_id, chat_id, terms_version, source,
+       (event_id, event_key, max_user_id, app_user_id, chat_id, terms_version, source, referrer,
         callback_id, request_ip, user_agent, profile_json, chat_json, consent_text, evidence_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         eventId,
         eventKey,
@@ -69,6 +71,7 @@ export async function acceptMaxTerms(
         chatId,
         MAX_TERMS_VERSION,
         evidence.source,
+        referrer,
         evidence.callbackId?.slice(0, 256) ?? null,
         evidence.requestIp?.slice(0, 45) ?? null,
         evidence.userAgent?.slice(0, 512) ?? null,

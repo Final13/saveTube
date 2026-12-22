@@ -52,7 +52,7 @@ async function handlePost(request: Request) {
     payload,
     identity:
       context.chatId && context.chatType !== "chat" && context.chatType !== "channel"
-        ? { maxUserId: context.maxUserId, chatId: context.chatId }
+        ? { maxUserId: context.maxUserId, chatId: context.chatId, referrer: context.referrer }
         : undefined,
   });
   return Response.json({ ok: true });

@@ -35,7 +35,7 @@ export default function FormTabs({
         ),
       )}
       <a
-        href="https://max.ru/id511004795744_2_bot"
+        href="https://max.ru/id511004795744_2_bot?start=site_savetube"
         target="_blank"
         rel="noreferrer"
         aria-label="RuTube Max бот — открыть в новой вкладке"

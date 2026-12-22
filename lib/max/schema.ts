@@ -44,6 +44,7 @@ export function ensureMaxBotSchema(): Promise<void> {
           chat_id VARCHAR(64) NULL,
           terms_version VARCHAR(32) NOT NULL,
           source VARCHAR(16) NOT NULL,
+          referrer VARCHAR(16) NULL,
           callback_id VARCHAR(256) NULL,
           request_ip VARCHAR(45) NULL,
           user_agent VARCHAR(512) NULL,
@@ -55,7 +56,8 @@ export function ensureMaxBotSchema(): Promise<void> {
           PRIMARY KEY (event_id),
           UNIQUE KEY uq_max_consent_events_key (event_key),
           KEY idx_max_consent_events_user (max_user_id, accepted_at),
-          KEY idx_max_consent_events_version (terms_version, accepted_at)
+          KEY idx_max_consent_events_version (terms_version, accepted_at),
+          KEY idx_max_consent_events_referrer (referrer, accepted_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
       await db.query(`
@@ -63,6 +65,7 @@ export function ensureMaxBotSchema(): Promise<void> {
           max_user_id VARCHAR(64) NOT NULL,
           chat_id VARCHAR(64) NOT NULL,
           app_user_id CHAR(36) NULL,
+          referrer VARCHAR(16) NULL,
           created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
           updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
           PRIMARY KEY (max_user_id),
@@ -186,16 +189,21 @@ export function ensureMaxBotSchema(): Promise<void> {
           definition: "TINYINT(1) NOT NULL DEFAULT 0 AFTER delivery_mode",
         },
       ];
-      for (const column of requiredJobColumns) {
+      const requiredColumns = [
+        ...requiredJobColumns.map((column) => ({ ...column, table: tables.jobs })),
+        { table: tables.identities, name: "referrer", definition: "VARCHAR(16) NULL AFTER app_user_id" },
+        { table: tables.consentEvents, name: "referrer", definition: "VARCHAR(16) NULL AFTER source" },
+      ];
+      for (const column of requiredColumns) {
         const existing = (await db.query(
           `SELECT 1 FROM information_schema.COLUMNS
            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ? LIMIT 1`,
-          [tables.jobs, column.name],
+          [column.table, column.name],
         )) as unknown[];
         if (existing.length) continue;
         try {
           await db.query(
-            `ALTER TABLE ${tables.jobs} ADD COLUMN ${column.name} ${column.definition}`,
+            `ALTER TABLE ${column.table} ADD COLUMN ${column.name} ${column.definition}`,
           );
         } catch (error) {
           if ((error as { errno?: number }).errno !== 1060) throw error;

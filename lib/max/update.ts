@@ -1,3 +1,5 @@
+import { parseMaxReferrer, type MaxReferrer } from "@/lib/max/referrer";
+
 export type MaxUpdateType = "message_created" | "message_callback" | "bot_started";
 
 export interface MaxUpdateContext {
@@ -10,6 +12,7 @@ export interface MaxUpdateContext {
   callbackId: string | null;
   callbackPayload: string;
   fromBot: boolean;
+  referrer: MaxReferrer | null;
 }
 
 export class MaxUpdateFormatError extends Error {}
@@ -38,6 +41,7 @@ export function parseMaxUpdate(payload: Record<string, any>): MaxUpdateContext {
       callbackId: null,
       callbackPayload: "",
       fromBot: payload.user?.is_bot === true,
+      referrer: parseMaxReferrer(payload.payload),
     };
   }
 
@@ -53,6 +57,7 @@ export function parseMaxUpdate(payload: Record<string, any>): MaxUpdateContext {
       callbackId: null,
       callbackPayload: "",
       fromBot: message?.sender?.is_bot === true,
+      referrer: null,
     };
   }
 
@@ -75,6 +80,7 @@ export function parseMaxUpdate(payload: Record<string, any>): MaxUpdateContext {
       callbackId: stringId(callback?.callback_id, "callback_id"),
       callbackPayload: typeof callback?.payload === "string" ? callback.payload : "",
       fromBot: callback?.user?.is_bot === true,
+      referrer: null,
     };
   }
 

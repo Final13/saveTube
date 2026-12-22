@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import type { MaxReferrer } from "@/lib/max/referrer";
 import { ensureMaxBotSchema, maxTables, requireMaxDb } from "@/lib/max/schema";
 
 export interface MaxInboxUpdate {
@@ -26,7 +27,7 @@ export async function enqueueMaxUpdate(input: {
   key: string;
   type: string;
   payload: Record<string, any>;
-  identity?: { maxUserId: string; chatId: string };
+  identity?: { maxUserId: string; chatId: string; referrer?: MaxReferrer | null };
 }): Promise<boolean> {
   await ensureMaxBotSchema();
   const tables = maxTables();
@@ -41,9 +42,9 @@ export async function enqueueMaxUpdate(input: {
       inserted = result.affectedRows === 1;
       if (!inserted || !input.identity) return null;
       return [
-        `INSERT INTO ${tables.identities} (max_user_id, chat_id) VALUES (?, ?)
-         ON DUPLICATE KEY UPDATE chat_id = VALUES(chat_id)`,
-        [input.identity.maxUserId, input.identity.chatId],
+        `INSERT INTO ${tables.identities} (max_user_id, chat_id, referrer) VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE chat_id = VALUES(chat_id), referrer = COALESCE(referrer, VALUES(referrer))`,
+        [input.identity.maxUserId, input.identity.chatId, input.identity.referrer ?? null],
       ];
     })
     .commit();
