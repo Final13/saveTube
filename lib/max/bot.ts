@@ -16,6 +16,7 @@ import {
   MAX_ACCEPT_TERMS_CALLBACK,
 } from "@/lib/max/consent";
 import type { MaxProcessingEstimate } from "@/lib/max/estimate";
+import { createMaxPaymentTicket } from "@/lib/max/payment-tickets";
 import { MAX_CONSENT_TEXT } from "@/lib/max/terms";
 import {
   createMaxLinkTicket,
@@ -56,14 +57,16 @@ function chatLoginButton(): MaxButton {
   return { type: "callback", text: "Через Max", payload: MAX_CHAT_LOGIN_CALLBACK };
 }
 
-function ratesText(): string {
-  return RATES.filter((rate) => !rate.hidden)
-    .map((rate) => `• ${rate.title} — ${rate.priceRub} ₽`)
-    .join("\n");
+function rateEmoji(index: number): string {
+  return ["⚡", "🔥", "👑"][index] ?? "💳";
 }
 
-function payButton(): MaxButton[] {
-  return [{ type: "link", text: "Оформить подписку", url: `${SITE_URL}/max/pay` }];
+function ratesText(): string {
+  return RATES.map((rate, index) =>
+    rate.hidden ? null : `${rateEmoji(index)} ${rate.title} — ${rate.priceRub} ₽`,
+  )
+    .filter(Boolean)
+    .join("\n");
 }
 
 function webAppName(): string {
@@ -74,12 +77,27 @@ function webAppName(): string {
   );
 }
 
-function cabinetButton(text = "Через Max"): MaxButton {
-  return { type: "open_app", text, web_app: webAppName(), payload: "account" };
-}
-
-function paymentButtonRows(): MaxButton[][] {
-  return [[...payButton(), cabinetButton()]];
+async function paymentButtonRows(maxUserId: string): Promise<MaxButton[][]> {
+  const access = await getMaxAccess(maxUserId);
+  if (!access.user) return [[chatLoginButton()]];
+  const rows: MaxButton[][] = [];
+  for (const [rateIndex, rate] of RATES.entries()) {
+    if (rate.hidden) continue;
+    const ticket = await createMaxPaymentTicket({
+      maxUserId,
+      appUserId: access.user.id,
+      email: access.user.email,
+      rateIndex,
+    });
+    rows.push([
+      {
+        type: "link",
+        text: `${rateEmoji(rateIndex)} ${rate.title} — ${rate.priceRub} ₽`,
+        url: `${SITE_URL}/max/pay/start?ticket=${encodeURIComponent(ticket)}`,
+      },
+    ]);
+  }
+  return rows;
 }
 
 function legalDocumentButton(documentId: "agreement" | "privacy"): MaxButton {
@@ -123,7 +141,7 @@ async function sendLinkPrompt(maxUserId: string, chatId: string): Promise<void> 
   const ticket = await createMaxLinkTicket(maxUserId, chatId);
   await sendMaxMessage(maxUserId, {
     text: [
-      "Для скачивания нужна активная подписка SaveTube. Привяжите аккаунт одним из двух способов:",
+      "🔐 Для скачивания нужна активная подписка SaveTube. Привяжите аккаунт одним из двух способов:",
       "1. Через Max: нажмите кнопку «Через Max» — бот попросит email, затем 6-значный код из письма. Если аккаунта с таким email ещё нет, он будет создан автоматически после правильного кода.",
       "2. Через сайт: нажмите кнопку «Через сайт» и подтвердите email там. Одноразовая ссылка действует 15 минут.",
     ].join("\n\n"),
@@ -166,13 +184,13 @@ async function handleStart(maxUserId: string, chatId: string): Promise<void> {
       "SaveTube в MAX",
       `Аккаунт: ${access.user.email}`,
       access.active
-        ? "Подписка активна. Пришлите ссылку на видео RuTube."
-        : `Активной подписки нет.\n${ratesText()}`,
+        ? "✅ Подписка активна. Пришлите ссылку на видео RuTube."
+        : `❌ Активной подписки нет.\nВыберите тариф:\n${ratesText()}`,
     ].join("\n\n"),
     ...(access.active
       ? {}
       : {
-          attachments: [{ type: "inline_keyboard" as const, payload: { buttons: paymentButtonRows() } }],
+          attachments: [{ type: "inline_keyboard" as const, payload: { buttons: await paymentButtonRows(maxUserId) } }],
         }),
   });
 }
@@ -219,7 +237,7 @@ async function handleUrl(
       if (auth.kind === "linked") {
         attachments = auth.active
           ? undefined
-          : [{ type: "inline_keyboard" as const, payload: { buttons: paymentButtonRows() } }];
+          : [{ type: "inline_keyboard" as const, payload: { buttons: await paymentButtonRows(maxUserId) } }];
       } else if (auth.kind === "prompt") {
         const ticket = await createMaxLinkTicket(maxUserId, chatId);
         attachments = [
@@ -246,8 +264,8 @@ async function handleUrl(
               auth.text,
               `Аккаунт: ${auth.email}`,
               auth.active
-                ? "Подписка активна. Пришлите ссылку на видео RuTube."
-                : `Активной подписки нет.\n${ratesText()}`,
+                ? "✅ Подписка активна. Пришлите ссылку на видео RuTube."
+                : `❌ Активной подписки нет.\nВыберите тариф:\n${ratesText()}`,
             ].join("\n\n")
           : auth.text;
       await sendMaxMessage(maxUserId, {
@@ -277,8 +295,8 @@ async function handleUrl(
   }
   if (!access.active) {
     await sendMaxMessage(maxUserId, {
-      text: `Скачивание в боте доступно только по подписке.\n\n${ratesText()}`,
-      attachments: [{ type: "inline_keyboard", payload: { buttons: paymentButtonRows() } }],
+      text: `❌ Скачивание в боте доступно только по подписке.\n\nВыберите тариф:\n${ratesText()}`,
+      attachments: [{ type: "inline_keyboard", payload: { buttons: await paymentButtonRows(maxUserId) } }],
     });
     await completeMaxUpdate(update.key, update.leaseOwner);
     return;
@@ -640,8 +658,8 @@ export async function handleMaxUpdate(
   } else if (command === "/help") await sendMaxMessage(context.maxUserId, { text: helpText() });
   else if (command === "/rates") {
     await sendMaxMessage(context.maxUserId, {
-      text: `Тарифы SaveTube — общие для сайта и бота:\n\n${ratesText()}`,
-      attachments: [{ type: "inline_keyboard", payload: { buttons: paymentButtonRows() } }],
+      text: `💳 Тарифы SaveTube — общие для сайта и бота:\n\n${ratesText()}`,
+      attachments: [{ type: "inline_keyboard", payload: { buttons: await paymentButtonRows(context.maxUserId) } }],
     });
   } else if (command === "/status") await handleStart(context.maxUserId, chatId);
   else if (command === "/unlink") {

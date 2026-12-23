@@ -110,7 +110,7 @@ export async function handleMaxChatLoginText(input: {
       return {
         handled: true,
         kind: "linked",
-        text: "Аккаунт подтверждён и привязан к MAX.",
+        text: "✅ Аккаунт подтверждён и привязан к MAX.",
         email: user.email,
         active: updated.active,
       };

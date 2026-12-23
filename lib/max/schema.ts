@@ -8,6 +8,7 @@ export function maxTables() {
     consentEvents: `${prefix}max_consent_events`,
     consentIdentityLinks: `${prefix}max_consent_identity_links`,
     linkTickets: `${prefix}max_link_tickets`,
+    paymentTickets: `${prefix}max_payment_tickets`,
     updates: `${prefix}max_updates`,
     jobs: `${prefix}max_jobs`,
   };
@@ -113,6 +114,20 @@ export function ensureMaxBotSchema(): Promise<void> {
           created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
           PRIMARY KEY (ticket_hash),
           KEY idx_max_link_tickets_user (max_user_id, consumed_at, expires_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS ${tables.paymentTickets} (
+          ticket_hash CHAR(64) NOT NULL,
+          max_user_id VARCHAR(64) NOT NULL,
+          app_user_id CHAR(36) NOT NULL,
+          email VARCHAR(255) NOT NULL,
+          rate_index INT NOT NULL,
+          expires_at DATETIME(3) NOT NULL,
+          consumed_at DATETIME(3) NULL,
+          created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+          PRIMARY KEY (ticket_hash),
+          KEY idx_max_payment_tickets_user (max_user_id, consumed_at, expires_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
       await db.query(`
