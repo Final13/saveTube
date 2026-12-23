@@ -214,6 +214,12 @@ export async function unlinkMaxIdentity(maxUserId: string): Promise<void> {
   await requireMaxDb().transaction()
     .query(`UPDATE ${tables.identities} SET app_user_id = NULL, unlinked_at = NOW(3) WHERE max_user_id = ?`, [maxUserId])
     .query(
+      `UPDATE ${tables.paymentNotifications} SET status = 'cancelled', lease_owner = NULL, lease_until = NULL,
+       processed_at = NOW(3), last_error = 'Аккаунт MAX отвязан.'
+       WHERE max_user_id = ? AND status IN ('pending', 'sending')`,
+      [maxUserId],
+    )
+    .query(
       `UPDATE ${tables.jobs} SET status = 'cancelled', lease_owner = NULL, lease_until = NULL,
        completed_at = NOW(3), last_error = 'Аккаунт MAX отвязан.'
        WHERE max_user_id = ? AND status NOT IN ('completed', 'failed', 'cancelled')`,

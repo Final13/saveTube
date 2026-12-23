@@ -146,6 +146,11 @@ export async function cleanupMaxHistory(): Promise<void> {
      WHERE created_at < NOW(3) - INTERVAL 2 DAY LIMIT 5000`,
   );
   await db.query(
+    `DELETE FROM ${tables.paymentNotifications}
+     WHERE status IN ('sent', 'failed', 'cancelled')
+       AND created_at < NOW(3) - INTERVAL 30 DAY LIMIT 1000`,
+  );
+  await db.query(
     `DELETE FROM ${tables.jobs}
      WHERE status IN ('completed', 'failed', 'cancelled')
        AND completed_at < NOW(3) - INTERVAL 30 DAY LIMIT 1000`,

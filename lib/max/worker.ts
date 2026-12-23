@@ -57,6 +57,12 @@ import {
 } from "@/lib/max/job-store";
 import { recordDownloadMetric } from "@/lib/download-metrics";
 import { estimateMaxProcessingTime, type MaxProcessingEstimate } from "@/lib/max/estimate";
+import {
+  claimMaxPaymentNotification,
+  completeMaxPaymentNotification,
+  maxPaymentNotificationText,
+  retryMaxPaymentNotification,
+} from "@/lib/max/payment-notifications";
 import { ensureMaxBotSchema, requireMaxDb } from "@/lib/max/schema";
 import { uploadMaxResumable } from "@/lib/max/upload";
 import { SITE_URL } from "@/lib/site";
@@ -548,6 +554,7 @@ export async function runMaxBotWorker(): Promise<void> {
   let stopping = false;
   let updatesRunning = false;
   let jobsRunning = false;
+  let paymentNotificationsRunning = false;
   let resolveStopped: () => void = () => {};
   const stopped = new Promise<void>((resolve) => {
     resolveStopped = resolve;
@@ -620,9 +627,37 @@ export async function runMaxBotWorker(): Promise<void> {
     }
   };
 
+  const pumpPaymentNotifications = async () => {
+    if (paymentNotificationsRunning || stopping) return;
+    paymentNotificationsRunning = true;
+    try {
+      for (let count = 0; count < 10 && !stopping; count++) {
+        const owner = crypto.randomUUID();
+        const notification = await claimMaxPaymentNotification(owner);
+        if (!notification) break;
+        let sent = false;
+        try {
+          await sendMaxMessage(notification.maxUserId, {
+            text: maxPaymentNotificationText(notification),
+          });
+          sent = true;
+          await completeMaxPaymentNotification(notification.paymentId, owner);
+        } catch (error) {
+          await retryMaxPaymentNotification(notification, error, sent || error instanceof MaxNetworkError);
+          console.error(`MAX payment notification ${notification.paymentId} failed:`, error);
+        }
+      }
+    } catch (error) {
+      console.error("MAX payment notification pump failed:", error);
+    } finally {
+      paymentNotificationsRunning = false;
+    }
+  };
+
   const poll = setInterval(() => {
     void pumpUpdates();
     void pumpJobs();
+    void pumpPaymentNotifications();
   }, 1_000);
   const maintenance = setInterval(() => {
     void cleanupMaxHistory().catch(() => {});
@@ -638,6 +673,7 @@ export async function runMaxBotWorker(): Promise<void> {
   }, 15_000);
   void pumpUpdates();
   void pumpJobs();
+  void pumpPaymentNotifications();
   void refreshMaxQueuedMessages().catch(() => {});
 
   const stop = async () => {
@@ -647,7 +683,7 @@ export async function runMaxBotWorker(): Promise<void> {
     clearInterval(maintenance);
     clearInterval(queueMessages);
     for (const controller of active.values()) controller.abort(new MaxCancelledError());
-    while (updatesRunning || jobsRunning || queueMessagesRunning || active.size > 0) {
+    while (updatesRunning || jobsRunning || paymentNotificationsRunning || queueMessagesRunning || active.size > 0) {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     await requireMaxDb().end();

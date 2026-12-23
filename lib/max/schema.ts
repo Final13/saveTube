@@ -9,6 +9,7 @@ export function maxTables() {
     consentIdentityLinks: `${prefix}max_consent_identity_links`,
     linkTickets: `${prefix}max_link_tickets`,
     paymentTickets: `${prefix}max_payment_tickets`,
+    paymentNotifications: `${prefix}max_payment_notifications`,
     updates: `${prefix}max_updates`,
     jobs: `${prefix}max_jobs`,
   };
@@ -130,6 +131,28 @@ export function ensureMaxBotSchema(): Promise<void> {
           created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
           PRIMARY KEY (ticket_hash),
           KEY idx_max_payment_tickets_user (max_user_id, consumed_at, expires_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS ${tables.paymentNotifications} (
+          payment_id BIGINT UNSIGNED NOT NULL,
+          max_user_id VARCHAR(64) NOT NULL,
+          chat_id VARCHAR(64) NOT NULL,
+          app_user_id CHAR(36) NOT NULL,
+          rate_index INT NOT NULL,
+          subscription_until DATETIME(3) NOT NULL,
+          status VARCHAR(16) NOT NULL DEFAULT 'pending',
+          attempts INT UNSIGNED NOT NULL DEFAULT 0,
+          available_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+          lease_owner CHAR(36) NULL,
+          lease_until DATETIME(3) NULL,
+          last_error TEXT NULL,
+          created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+          processed_at DATETIME(3) NULL,
+          PRIMARY KEY (payment_id),
+          KEY idx_max_payment_notifications_queue (status, available_at, created_at),
+          KEY idx_max_payment_notifications_lease (status, lease_until),
+          KEY idx_max_payment_notifications_user (max_user_id, status)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
       await db.query(`

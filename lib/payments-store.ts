@@ -1,4 +1,5 @@
 import { getMysqlClient, tablePrefix } from "@/lib/mysql";
+import { enqueueMaxPaymentNotification } from "@/lib/max/payment-notifications";
 
 // Хранилище платежей и подписок: MySQL, таблица `{prefix}payments`.
 // Колонки унаследованы от старого бэкенда (payment_*), поэтому существующие
@@ -169,6 +170,11 @@ export async function markPaid(id: number, subscriptionUntil: number, method?: s
      WHERE payment_id = ? AND payment_status = 0`,
     [subscriptionUntil, method ?? null, id],
   )) as { affectedRows: number };
+  try {
+    await enqueueMaxPaymentNotification(id, subscriptionUntil);
+  } catch (error) {
+    console.error("MAX payment notification enqueue failed:", error);
+  }
   return result.affectedRows > 0;
 }
 
