@@ -70,7 +70,7 @@ Next.js 16 + React 19, App Router, Tailwind v4, lucide-react, алиас `@/`. �
 - `getPaymentProvider()` — таймаут чтения 3с с fallback T-Bank: зависшая MySQL не должна блокировать SSR страниц; не убирать.
 - Модалка получает provider/session SSR-пропсами на главной, `/download-link`, `/audio`, `/playlist`; перемонтирование по `key` и `?success`/`?error` через setTimeout — осознанно.
 - Полные правила T-Bank/ЮKassa, рекуррента, модалки и автозаполнения email — `docs/payment-flow.md`; админка — `docs/admin-payments.md`.
-- В MAX при отсутствии подписки и в `/rates` — 3 кнопки тарифов с emoji (⚡/🔥/👑), НЕ миниапп: одноразовый ticket 15 мин в `{prefix}max_payment_tickets` (SHA-256, max_user/app_user/email/rate, consumed_at) → `/max/pay/start` атомарно consume → обычный `/api/payment` БЕЗ cookie → 303 на банк. Повторный ticket = 410, при сбое запросить новый через `/rates`. Статусы ✅/❌.
+- В MAX при отсутствии подписки и в `/rates` — 3 кнопки тарифов с emoji (⚡/🔥/👑), НЕ миниапп: `getOrCreateMaxPaymentUrl` заранее вызывает обычный `/api/payment` БЕЗ cookie и вставляет в кнопку ПРЯМОЙ `confirmation_url` провайдера (YooKassa/T-Bank), без `/max/pay/start`. URL+payment_id кешируются 15 мин в `{prefix}max_payment_tickets`, поэтому `/status`/`/rates` не плодят pending. Старые одноразовые ticket-ссылки `/max/pay/start` поддерживаются; при ошибке создания direct URL — fallback на такой ticket. Статусы ✅/❌.
 
 ## Авторизация и ЛК (OTP по email, зафиксировано)
 

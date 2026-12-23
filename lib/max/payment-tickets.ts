@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { getRate } from "@/lib/rates";
 import { ensureMaxBotSchema, maxTables, requireMaxDb } from "@/lib/max/schema";
+import { SITE_URL } from "@/lib/site";
 
 const PAYMENT_TICKET_TTL_MS = 15 * 60 * 1000;
 
@@ -35,6 +36,57 @@ export async function createMaxPaymentTicket(input: MaxPaymentTicket): Promise<s
     ],
   );
   return ticket;
+}
+
+export async function getOrCreateMaxPaymentUrl(input: MaxPaymentTicket): Promise<string> {
+  if (!getRate(input.rateIndex)) throw new Error("Некорректный тариф.");
+  await ensureMaxBotSchema();
+  const tables = maxTables();
+  const db = requireMaxDb();
+  const existing = (await db.query(
+    `SELECT payment_url FROM ${tables.paymentTickets}
+     WHERE max_user_id = ? AND rate_index = ? AND payment_url IS NOT NULL
+       AND consumed_at IS NULL AND expires_at > NOW(3)
+     ORDER BY created_at DESC LIMIT 1`,
+    [input.maxUserId, input.rateIndex],
+  )) as Array<{ payment_url?: string }>;
+  if (existing[0]?.payment_url) return existing[0].payment_url;
+
+  const paymentRequest = new URL("/api/payment", SITE_URL);
+  paymentRequest.searchParams.set("email", input.email.toLowerCase());
+  paymentRequest.searchParams.set("rate", String(input.rateIndex));
+  const response = await fetch(paymentRequest, {
+    headers: { "x-forwarded-for": `max-bot:${input.maxUserId}` },
+    cache: "no-store",
+  });
+  const body = (await response.json().catch(() => null)) as {
+    url?: string;
+    payment_id?: number | string;
+    message?: string;
+  } | null;
+  if (!response.ok || !body?.url || !body.payment_id) {
+    throw new Error(body?.message || "Не удалось создать платёж.");
+  }
+  const paymentUrl = new URL(body.url);
+  if (paymentUrl.protocol !== "https:") throw new Error("Платёжный сервис вернул небезопасную ссылку.");
+
+  const ticket = crypto.randomBytes(32).toString("base64url");
+  await db.query(
+    `INSERT INTO ${tables.paymentTickets}
+     (ticket_hash, max_user_id, app_user_id, email, rate_index, payment_id, payment_url, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, FROM_UNIXTIME(? / 1000))`,
+    [
+      hashTicket(ticket),
+      input.maxUserId,
+      input.appUserId,
+      input.email.toLowerCase(),
+      input.rateIndex,
+      body.payment_id,
+      paymentUrl.toString(),
+      Date.now() + PAYMENT_TICKET_TTL_MS,
+    ],
+  );
+  return paymentUrl.toString();
 }
 
 export async function consumeMaxPaymentTicket(ticket: string): Promise<MaxPaymentTicket> {

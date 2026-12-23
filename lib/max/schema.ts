@@ -123,6 +123,8 @@ export function ensureMaxBotSchema(): Promise<void> {
           app_user_id CHAR(36) NOT NULL,
           email VARCHAR(255) NOT NULL,
           rate_index INT NOT NULL,
+          payment_id BIGINT UNSIGNED NULL,
+          payment_url TEXT NULL,
           expires_at DATETIME(3) NOT NULL,
           consumed_at DATETIME(3) NULL,
           created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
@@ -210,6 +212,8 @@ export function ensureMaxBotSchema(): Promise<void> {
         { table: tables.identities, name: "referrer", definition: "VARCHAR(16) NULL AFTER app_user_id" },
         { table: tables.identities, name: "unlinked_at", definition: "DATETIME(3) NULL AFTER referrer" },
         { table: tables.consentEvents, name: "referrer", definition: "VARCHAR(16) NULL AFTER source" },
+        { table: tables.paymentTickets, name: "payment_id", definition: "BIGINT UNSIGNED NULL AFTER rate_index" },
+        { table: tables.paymentTickets, name: "payment_url", definition: "TEXT NULL AFTER payment_id" },
       ];
       for (const column of requiredColumns) {
         const existing = (await db.query(

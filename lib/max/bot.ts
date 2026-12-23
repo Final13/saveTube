@@ -16,7 +16,7 @@ import {
   MAX_ACCEPT_TERMS_CALLBACK,
 } from "@/lib/max/consent";
 import type { MaxProcessingEstimate } from "@/lib/max/estimate";
-import { createMaxPaymentTicket } from "@/lib/max/payment-tickets";
+import { createMaxPaymentTicket, getOrCreateMaxPaymentUrl } from "@/lib/max/payment-tickets";
 import { MAX_CONSENT_TEXT } from "@/lib/max/terms";
 import {
   createMaxLinkTicket,
@@ -83,17 +83,29 @@ async function paymentButtonRows(maxUserId: string): Promise<MaxButton[][]> {
   const rows: MaxButton[][] = [];
   for (const [rateIndex, rate] of RATES.entries()) {
     if (rate.hidden) continue;
-    const ticket = await createMaxPaymentTicket({
-      maxUserId,
-      appUserId: access.user.id,
-      email: access.user.email,
-      rateIndex,
-    });
+    let paymentUrl: string;
+    try {
+      paymentUrl = await getOrCreateMaxPaymentUrl({
+        maxUserId,
+        appUserId: access.user.id,
+        email: access.user.email,
+        rateIndex,
+      });
+    } catch (error) {
+      console.error(`MAX direct payment link failed for rate ${rateIndex}:`, error);
+      const ticket = await createMaxPaymentTicket({
+        maxUserId,
+        appUserId: access.user.id,
+        email: access.user.email,
+        rateIndex,
+      });
+      paymentUrl = `${SITE_URL}/max/pay/start?ticket=${encodeURIComponent(ticket)}`;
+    }
     rows.push([
       {
         type: "link",
         text: `${rateEmoji(rateIndex)} ${rate.title} — ${rate.priceRub} ₽`,
-        url: `${SITE_URL}/max/pay/start?ticket=${encodeURIComponent(ticket)}`,
+        url: paymentUrl,
       },
     ]);
   }

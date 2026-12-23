@@ -11,7 +11,7 @@
 - Потоки `+/-` видны ТОЛЬКО при активной подписке, 4K — тоже (гейт в download-form); бесплатным — «⚡ Ускорить» (модалка). Шапка: только «Войти»/«Кабинет» → `/account` («⚡ Премиум» убран владельцем).
 
 - `/max/pay` — обычная веб-страница (НЕ миниапп) для чат-бота MAX: требует явную OTP-сессию и привязанный MAX-аккаунт, передаёт SSR email/provider в ту же `PremiumModal`; тарифы, webhook и рекуррент не меняются. См. `docs/max-bot.md`.
-- `/max/pay/start?ticket=…` — прямой переход из 3 кнопок тарифов в боте: одноразовый ticket 15 минут (`lib/max/payment-tickets.ts`, таблица `{prefix}max_payment_tickets`) привязан к email аккаунта и rate_index, consume атомарный, затем вызывается существующий `/api/payment` без cookie (email из ticket, не из браузера) и возвращается 303 на банк. Повторный ticket = 410; webhook/рекуррент и существующая логика провайдеров не меняются.
+- Кнопки тарифов MAX теперь получают прямой `confirmation_url` провайдера через `getOrCreateMaxPaymentUrl()` (`lib/max/payment-tickets.ts`): существующий `/api/payment` вызывается заранее без cookie с email аккаунта и rate_index; URL + payment_id кешируются в `{prefix}max_payment_tickets` на 15 минут, чтобы повторные `/status`/`/rates` не создавали новые pending. Webhook/рекуррент и провайдеры не меняются. Старый `/max/pay/start?ticket=…` оставлен для уже выданных одноразовых ссылок и как fallback при ошибке создания прямой: consume атомарный, `/api/payment` без cookie, 303 на банк, повторный ticket = 410.
 
 ## ЮKassa + автопродление
 
