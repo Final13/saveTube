@@ -9,6 +9,7 @@ import { SITE_URL } from "@/lib/site";
 
 const execFileAsync = promisify(execFile);
 const SPOOL_FILE_TTL_MS = 24 * 60 * 60 * 1000;
+const DISK_RESERVE_BYTES = 512_000_000;
 
 export class MaxCancelledError extends Error {
   constructor() {
@@ -39,10 +40,11 @@ async function runFfmpeg(input: {
   playlistUrl: string;
   outputPath: string;
   durationSec: number | null;
+  maxOutputBytes: number;
   signal: AbortSignal;
   onProgress: (ratio: number) => void;
 }): Promise<void> {
-  const { config, playlistUrl, outputPath, durationSec, signal, onProgress } = input;
+  const { config, playlistUrl, outputPath, durationSec, maxOutputBytes, signal, onProgress } = input;
   const args = [
     "-hide_banner",
     "-nostdin",
@@ -74,7 +76,7 @@ async function runFfmpeg(input: {
     "-max_muxing_queue_size",
     "1024",
     "-fs",
-    String(config.maxBytes + 1),
+    String(maxOutputBytes + 1),
     "-progress",
     "pipe:1",
     "-nostats",
@@ -144,6 +146,12 @@ export async function downloadVideoToMp4(input: {
   const playlistUrls = [quality.url, quality.fallbackUrl].filter(
     (url, index, list): url is string => Boolean(url) && list.indexOf(url) === index,
   );
+  const maxOutputBytes = await getMaxOutputBytes(config);
+  if (maxOutputBytes === 0) {
+    const error = new Error(`На сервере недостаточно свободного места для обработки видео. Скачать без ограничения размера можно на сайте: ${SITE_URL}`);
+    error.name = "MaxFileTooLargeError";
+    throw error;
+  }
   let lastError: unknown;
 
   for (const playlistUrl of playlistUrls) {
@@ -155,6 +163,7 @@ export async function downloadVideoToMp4(input: {
         playlistUrl,
         outputPath: partialPath,
         durationSec,
+        maxOutputBytes,
         signal,
         onProgress,
       });
@@ -163,10 +172,12 @@ export async function downloadVideoToMp4(input: {
       if (probe.fileSize <= 0 || !probe.codecs.some((codec) => codec.startsWith("video:"))) {
         throw new Error("FFmpeg создал некорректный видеофайл.");
       }
-      if (probe.fileSize > config.maxBytes) {
+      if (probe.fileSize > maxOutputBytes) {
         await rm(finalPath, { force: true });
         const error = new Error(
-          `Файл превысил допустимый лимит ${config.maxBytes / 1_000_000_000} ГБ. Через MAX скачать нельзя. Скачать без ограничения размера можно на сайте: ${SITE_URL}`,
+          maxOutputBytes < config.maxBytes
+            ? `Свободного места на сервере недостаточно для этого файла. Выберите качество ниже или скачайте на сайте: ${SITE_URL}`
+            : `Файл превысил допустимый лимит ${config.maxBytes / 1_000_000_000} ГБ. Через MAX скачать нельзя. Скачать без ограничения размера можно на сайте: ${SITE_URL}`,
         );
         error.name = "MaxFileTooLargeError";
         throw error;
@@ -174,6 +185,16 @@ export async function downloadVideoToMp4(input: {
       return { filePath: finalPath, ...probe };
     } catch (error) {
       lastError = error;
+      const partialStat = await stat(partialPath).catch(() => null);
+      if (partialStat && partialStat.size >= maxOutputBytes) {
+        const limitError = new Error(
+          maxOutputBytes < config.maxBytes
+            ? `Свободного места на сервере недостаточно для этого файла. Выберите качество ниже или скачайте на сайте: ${SITE_URL}`
+            : `Файл превысил допустимый лимит ${config.maxBytes / 1_000_000_000} ГБ. Через MAX скачать нельзя. Скачать без ограничения размера можно на сайте: ${SITE_URL}`,
+        );
+        limitError.name = "MaxFileTooLargeError";
+        lastError = limitError;
+      }
       await rm(partialPath, { force: true });
       if (signal.aborted || (error instanceof Error && error.name === "MaxFileTooLargeError"))
         break;
@@ -218,6 +239,27 @@ export async function ensureMaxSpool(config: MaxBotConfig): Promise<void> {
   await mkdir(config.spoolDir, { recursive: true });
 }
 
+async function getMaxFreeBytes(config: MaxBotConfig): Promise<number> {
+  const free = await statfs(config.spoolDir);
+  return Number(free.bavail) * Number(free.bsize);
+}
+
+export async function getMaxConcurrency(config: MaxBotConfig): Promise<number> {
+  const freeBytes = await getMaxFreeBytes(config);
+  return freeBytes >= config.maxBytes * config.concurrency ? config.concurrency : 1;
+}
+
+export async function getMaxOutputBytes(config: MaxBotConfig): Promise<number> {
+  const [freeBytes, concurrency] = await Promise.all([
+    getMaxFreeBytes(config),
+    getMaxConcurrency(config),
+  ]);
+  return Math.min(
+    config.maxBytes,
+    Math.max(0, Math.floor((freeBytes - DISK_RESERVE_BYTES) / concurrency)),
+  );
+}
+
 export async function hasMaxSpoolCapacity(config: MaxBotConfig): Promise<boolean> {
   await ensureMaxSpool(config);
   const entries = await readdir(config.spoolDir, { withFileTypes: true });
@@ -226,9 +268,11 @@ export async function hasMaxSpoolCapacity(config: MaxBotConfig): Promise<boolean
     if (!entry.isFile()) continue;
     used += (await stat(path.join(config.spoolDir, entry.name))).size;
   }
-  if (used + config.maxBytes > config.spoolQuotaBytes) return false;
-  const free = await statfs(config.spoolDir);
-  return Number(free.bavail) * Number(free.bsize) > config.maxBytes;
+  const [concurrency, outputBytes] = await Promise.all([
+    getMaxConcurrency(config),
+    getMaxOutputBytes(config),
+  ]);
+  return outputBytes > 0 && used + outputBytes * concurrency <= config.spoolQuotaBytes;
 }
 
 export async function cleanupMaxSpool(

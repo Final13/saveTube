@@ -16,6 +16,7 @@ import {
   editMaxJobMessage,
   friendlyMaxJobError,
   handleMaxUpdate,
+  cancelButton,
   maxAttachmentText,
   maxDownloadName,
   maxProcessingText,
@@ -36,6 +37,7 @@ import {
   cleanupMaxSpool,
   downloadVideoToMp4,
   ensureMaxSpool,
+  getMaxConcurrency,
   hasMaxSpoolCapacity,
   MaxCancelledError,
   removeMaxJobFile,
@@ -130,7 +132,7 @@ class ProgressReporter {
       phase === "process"
         ? Math.max(0, Math.floor((Date.now() - (job.processingStartedAt ?? Date.now())) / 60_000))
         : null;
-    const key = `${label}:${rounded}:${waitingMinutes ?? ""}`;
+    const key = `${label}:${rounded}:${waitingMinutes ?? ""}:${Math.floor(Date.now() / 10_000)}`;
     if (key === this.lastPublished) return;
     if (phase === "process" && processingMessageMinutes.get(job.id) === waitingMinutes) return;
     this.lastPublished = key;
@@ -510,12 +512,10 @@ async function refreshMaxQueuedMessages(): Promise<void> {
         : job.deliveryMode === "file"
           ? "Ожидание в очереди — файл MP4"
           : "Ожидание в очереди — видео в MAX";
-      const key = `${phase}:${queue.position}:${queue.total}`;
+      const key = `${phase}:${queue.position}:${queue.total}:${Math.floor(Date.now() / 10_000)}`;
       if (queueMessageKeys.get(job.id) === key) continue;
       queueMessageKeys.set(job.id, key);
-      await editMaxJobMessage(job, maxProgressText(job, phase, 0, queue), [
-        [{ type: "callback", text: "Отменить", payload: `c:${job.id}` }],
-      ]);
+      await editMaxJobMessage(job, maxProgressText(job, phase, 0, queue), cancelButton(job.id));
     }
   } finally {
     queueMessagesRunning = false;
@@ -606,7 +606,8 @@ export async function runMaxBotWorker(): Promise<void> {
     if (jobsRunning || stopping) return;
     jobsRunning = true;
     try {
-      while (active.size < config.concurrency && !stopping) {
+      const concurrency = await getMaxConcurrency(config);
+      while (active.size < concurrency && !stopping) {
         const owner = crypto.randomUUID();
         let job = await claimMaxJob(owner, false);
         if (!job) {
@@ -670,7 +671,7 @@ export async function runMaxBotWorker(): Promise<void> {
     void refreshMaxQueuedMessages().catch((error) => {
       console.error("MAX queue messages refresh failed:", error);
     });
-  }, 15_000);
+  }, 10_000);
   void pumpUpdates();
   void pumpJobs();
   void pumpPaymentNotifications();

@@ -39,6 +39,7 @@ import {
   MaxJobActionError,
   type MaxDeliveryMode,
   type MaxJob,
+  type MaxJobStatus,
   type MaxQueueInfo,
 } from "@/lib/max/job-store";
 import { parseMaxUpdate } from "@/lib/max/update";
@@ -339,12 +340,18 @@ async function handleUrl(
   });
 }
 
-function cancelButton(jobId: string): MaxButton[][] {
-  return [[{ type: "callback", text: "Отменить", payload: `c:${jobId}` }]];
+export function cancelButton(jobId: string): MaxButton[][] {
+  return [[
+    { type: "callback", text: "⏳ Статус", payload: `s:${jobId}` },
+    { type: "callback", text: "Отменить", payload: `c:${jobId}` },
+  ]];
 }
 
 function retryButton(jobId: string): MaxButton[][] {
-  return [[{ type: "callback", text: "Повторить", payload: `r:${jobId}` }]];
+  return [[
+    { type: "callback", text: "⏳ Статус", payload: `s:${jobId}` },
+    { type: "callback", text: "Повторить", payload: `r:${jobId}` },
+  ]];
 }
 
 export async function editMaxJobMessage(
@@ -370,6 +377,16 @@ function maxDeliveryNotice(job: MaxJob): string {
     : "";
 }
 
+function maxHeartbeatText(): string {
+  const time = new Date().toLocaleTimeString("ru-RU", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    timeZone: "Europe/Moscow",
+  });
+  return `⏳ Обновлено: ${time}`;
+}
+
 export function maxProgressText(
   job: MaxJob,
   phase: string,
@@ -379,7 +396,7 @@ export function maxProgressText(
   const normalized = Math.max(0, Math.min(100, Math.round(percent)));
   const filled = Math.floor(normalized / 10);
   const queueText = queue ? `\nПозиция в очереди: ${queue.position} из ${queue.total}` : "";
-  return `${job.title ?? "Видео RuTube"}${maxDeliveryNotice(job)}\n\n${phase}${queueText}\n[${"█".repeat(filled)}${"░".repeat(10 - filled)}] ${normalized}%`;
+  return `${job.title ?? "Видео RuTube"}${maxDeliveryNotice(job)}\n\n${phase}${queueText}\n[${"█".repeat(filled)}${"░".repeat(10 - filled)}] ${normalized}%\n${maxHeartbeatText()}`;
 }
 
 function maxUploadedStages(job: MaxJob): string {
@@ -415,12 +432,12 @@ export function maxProcessingText(
   const remaining = maxRemainingText(waitingMinutes, estimate);
   const processingLabel =
     job.deliveryMode === "file" ? "MAX обрабатывает файл…" : "MAX обрабатывает видео…";
-  return `${job.title ?? "Видео RuTube"}${maxDeliveryNotice(job)}\n\n${maxUploadedStages(job)}\n\n${processingLabel}\nОжидание: ${maxMinutesText(waitingMinutes)}${remaining ? `\n${remaining}` : ""}\nПроцент этой стадии MAX не предоставляет.`;
+  return `${job.title ?? "Видео RuTube"}${maxDeliveryNotice(job)}\n\n${maxUploadedStages(job)}\n\n${processingLabel}\nОжидание: ${maxMinutesText(waitingMinutes)}${remaining ? `\n${remaining}` : ""}\nПроцент этой стадии MAX не предоставляет.\n${maxHeartbeatText()}`;
 }
 
 export function maxSendingText(job: MaxJob): string {
   const label = job.deliveryMode === "file" ? "Отправка файла в чат…" : "Отправка видео в чат…";
-  return `${job.title ?? "Видео RuTube"}${maxDeliveryNotice(job)}\n\n${maxUploadedStages(job)}\n\n${label}`;
+  return `${job.title ?? "Видео RuTube"}${maxDeliveryNotice(job)}\n\n${maxUploadedStages(job)}\n\n${label}\n${maxHeartbeatText()}`;
 }
 
 export function maxDownloadName(job: MaxJob): string {
@@ -478,6 +495,32 @@ export async function prepareMaxJob(job: MaxJob): Promise<void> {
   }
 }
 
+async function maxCurrentStatusText(job: MaxJob): Promise<string> {
+  if (job.status === "ready_to_send") {
+    const waitingMinutes = job.processingStartedAt
+      ? Math.max(0, Math.floor((Date.now() - job.processingStartedAt) / 60_000))
+      : 0;
+    return maxProcessingText(job, waitingMinutes);
+  }
+  if (job.status === "sending") return maxSendingText(job);
+  const phases: Record<MaxJobStatus, string> = {
+    new: "Получаем информацию о видео…",
+    awaiting_quality: "Ожидание выбора качества",
+    awaiting_format: "Ожидание выбора формата",
+    queued: "Ожидание в очереди",
+    downloading: "Скачивание и сборка MP4",
+    uploading: "Загрузка в MAX",
+    ready_to_send: "MAX обрабатывает файл",
+    sending: "Отправка в чат",
+    send_unknown: "Отправка не подтверждена",
+    completed: "Готово",
+    failed: "Ошибка обработки",
+    cancelled: "Задача отменена",
+  };
+  const queue = job.status === "queued" ? await getMaxJobQueueInfo(job) : null;
+  return maxProgressText(job, phases[job.status], job.progress, queue ?? undefined);
+}
+
 async function handleCallback(update: MaxInboxUpdate, controls: MaxWorkerControls): Promise<void> {
   const context = parseMaxUpdate(update.payload);
   if (!context.callbackId) {
@@ -519,7 +562,7 @@ async function handleCallback(update: MaxInboxUpdate, controls: MaxWorkerControl
     await completeMaxUpdate(update.key, update.leaseOwner);
     return;
   }
-  const match = context.callbackPayload.match(/^([qcdr]):([0-9a-f-]{36})(?::(\d+|video|file))?$/i);
+  const match = context.callbackPayload.match(/^([qcdrs]):([0-9a-f-]{36})(?::(\d+|video|file))?$/i);
   if (!match) {
     await answerMaxCallback(context.callbackId, "Неизвестное действие.");
     await completeMaxUpdate(update.key, update.leaseOwner);
@@ -556,6 +599,12 @@ async function handleCallback(update: MaxInboxUpdate, controls: MaxWorkerControl
     }
 
     await assertMaxJobAccess(job);
+    if (action === "s") {
+      await answerMaxCallback(context.callbackId, "Статус обновлён.");
+      await editMaxJobMessage(job, await maxCurrentStatusText(job), cancelButton(job.id));
+      await completeMaxUpdate(update.key, update.leaseOwner);
+      return;
+    }
     if (action === "r") {
       await retryMaxJobAndCompleteUpdate(update, job);
       await answerMaxCallback(context.callbackId, "Повторяю задачу.");
