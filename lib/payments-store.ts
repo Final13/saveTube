@@ -37,6 +37,7 @@ function ensurePaymentsSchema(): Promise<void> {
           payment_status TINYINT NOT NULL DEFAULT 0,
           payment_merchant_id VARCHAR(64) NULL,
           payment_untiled_at DATETIME NULL,
+          payment_source VARCHAR(16) NOT NULL DEFAULT 'unknown',
           payment_created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
           PRIMARY KEY (payment_id),
           INDEX idx_payments_email (payment_email, payment_status, payment_untiled_at)
@@ -46,7 +47,7 @@ function ensurePaymentsSchema(): Promise<void> {
       // Колонка способа оплаты: "Visa •• 1234" / "SberPay" / "ЮMoney" и т.п. (только ЮKassa)
       const columns = (await db.query(
         `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
-         WHERE TABLE_NAME = ? AND TABLE_SCHEMA = DATABASE() AND COLUMN_NAME IN ('payment_provider', 'payment_method')`,
+         WHERE TABLE_NAME = ? AND TABLE_SCHEMA = DATABASE() AND COLUMN_NAME IN ('payment_provider', 'payment_method', 'payment_source')`,
         [paymentsTable()],
       )) as Array<{ COLUMN_NAME: string }>;
       const existingCols = new Set(columns.map((c) => c.COLUMN_NAME));
@@ -58,6 +59,28 @@ function ensurePaymentsSchema(): Promise<void> {
       if (!existingCols.has("payment_method")) {
         await db.query(
           `ALTER TABLE ${paymentsTable()} ADD COLUMN payment_method VARCHAR(64) NULL`,
+        );
+      }
+      if (!existingCols.has("payment_source")) {
+        await db.query(
+          `ALTER TABLE ${paymentsTable()} ADD COLUMN payment_source VARCHAR(16) NOT NULL DEFAULT 'unknown'`,
+        );
+        await db.query(
+          `ALTER TABLE ${paymentsTable()} ADD INDEX idx_payments_source_created (payment_source, payment_created_at)`,
+        );
+      }
+      const maxTickets = `${tablePrefix()}max_payment_tickets`;
+      const maxTicketsExists = (await db.query(
+        `SELECT 1 FROM information_schema.TABLES
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? LIMIT 1`,
+        [maxTickets],
+      )) as unknown[];
+      if (maxTicketsExists.length) {
+        await db.query(
+          `UPDATE ${paymentsTable()} AS payment
+           JOIN ${maxTickets} AS ticket ON ticket.payment_id = payment.payment_id
+           SET payment.payment_source = 'max'
+           WHERE payment.payment_source = 'unknown'`,
         );
       }
       // Легаси-таблица от старого бэкенда могла создаться с NOT NULL без дефолта
@@ -113,6 +136,7 @@ export async function createPayment(input: {
   amountRub: number;
   title: string;
   provider?: "tbank" | "yookassa";
+  source?: "site" | "max" | "unknown";
 }): Promise<number> {
   await ensurePaymentsSchema();
   const db = getMysqlClient();
@@ -122,11 +146,24 @@ export async function createPayment(input: {
   // NOT NULL без дефолта — пропуск поля роняет INSERT в strict mode.
   const result = (await db.query(
     `INSERT INTO ${paymentsTable()}
-       (payment_email, payment_rate_index, payment_amount, payment_title, payment_status, payment_merchant_id, payment_provider)
-     VALUES (?, ?, ?, ?, 0, '', ?)`,
-    [input.email, input.rateIndex, input.amountRub, input.title, input.provider ?? "tbank"],
+       (payment_email, payment_rate_index, payment_amount, payment_title, payment_status, payment_merchant_id, payment_provider, payment_source)
+     VALUES (?, ?, ?, ?, 0, '', ?, ?)`,
+    [input.email, input.rateIndex, input.amountRub, input.title, input.provider ?? "tbank", input.source ?? "site"],
   )) as { insertId: number };
   return Number(result.insertId);
+}
+
+export async function getLastKnownPaymentSource(email: string): Promise<"site" | "max" | "unknown"> {
+  await ensurePaymentsSchema();
+  const db = getMysqlClient();
+  if (!db) return "unknown";
+  const rows = (await db.query(
+    `SELECT payment_source AS source FROM ${paymentsTable()}
+     WHERE payment_email = ? AND payment_source IN ('site', 'max')
+     ORDER BY payment_id DESC LIMIT 1`,
+    [email],
+  )) as Array<{ source?: string }>;
+  return rows[0]?.source === "max" ? "max" : rows[0]?.source === "site" ? "site" : "unknown";
 }
 
 export async function getPayment(id: number): Promise<Payment | null> {
@@ -176,6 +213,66 @@ export async function markPaid(id: number, subscriptionUntil: number, method?: s
     console.error("MAX payment notification enqueue failed:", error);
   }
   return result.affectedRows > 0;
+}
+
+export interface AcquisitionBucket {
+  bucket: number;
+  site: number;
+  max: number;
+  unattributed: number;
+  siteRub: number;
+  maxRub: number;
+  unattributedRub: number;
+}
+
+function emptyAcquisitionMetrics() {
+  return {
+    summary: { total: 0, totalRub: 0, site: 0, max: 0, unattributed: 0, siteRub: 0, maxRub: 0, unattributedRub: 0 },
+    timeseries: [] as AcquisitionBucket[],
+  };
+}
+
+export async function getAcquisitionMetrics(sinceMs: number, bucketMs: number) {
+  await ensurePaymentsSchema();
+  const db = getMysqlClient();
+  if (!db) return emptyAcquisitionMetrics();
+  const bucket = Math.max(1, Math.round(bucketMs));
+  const rows = (await db.query(
+    `SELECT (UNIX_TIMESTAMP(payment_created_at) * 1000 DIV ?) * ? AS bucket,
+      COALESCE(SUM(CASE WHEN payment_source = 'site' THEN 1 ELSE 0 END), 0) AS site,
+      COALESCE(SUM(CASE WHEN payment_source = 'max' THEN 1 ELSE 0 END), 0) AS max,
+      COALESCE(SUM(CASE WHEN payment_source NOT IN ('site', 'max') THEN 1 ELSE 0 END), 0) AS unattributed,
+      COALESCE(SUM(CASE WHEN payment_source = 'site' THEN payment_amount ELSE 0 END), 0) AS site_rub,
+      COALESCE(SUM(CASE WHEN payment_source = 'max' THEN payment_amount ELSE 0 END), 0) AS max_rub,
+      COALESCE(SUM(CASE WHEN payment_source NOT IN ('site', 'max') THEN payment_amount ELSE 0 END), 0) AS unattributed_rub
+    FROM ${paymentsTable()}
+    WHERE payment_status = 1 AND UNIX_TIMESTAMP(payment_created_at) * 1000 > ?
+    GROUP BY bucket ORDER BY bucket`,
+    [bucket, bucket, sinceMs],
+  )) as Array<Record<string, unknown>>;
+  const timeseries = rows.map((row) => ({
+    bucket: Number(row.bucket),
+    site: Number(row.site),
+    max: Number(row.max),
+    unattributed: Number(row.unattributed),
+    siteRub: Number(row.site_rub),
+    maxRub: Number(row.max_rub),
+    unattributedRub: Number(row.unattributed_rub),
+  }));
+  const summary = timeseries.reduce(
+    (totals, row) => ({
+      total: totals.total + row.site + row.max + row.unattributed,
+      totalRub: totals.totalRub + row.siteRub + row.maxRub + row.unattributedRub,
+      site: totals.site + row.site,
+      max: totals.max + row.max,
+      unattributed: totals.unattributed + row.unattributed,
+      siteRub: totals.siteRub + row.siteRub,
+      maxRub: totals.maxRub + row.maxRub,
+      unattributedRub: totals.unattributedRub + row.unattributedRub,
+    }),
+    emptyAcquisitionMetrics().summary,
+  );
+  return { summary, timeseries };
 }
 
 export async function hasActiveSubscription(email: string): Promise<boolean> {

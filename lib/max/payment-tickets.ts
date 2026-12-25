@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { getRate } from "@/lib/rates";
 import { ensureMaxBotSchema, maxTables, requireMaxDb } from "@/lib/max/schema";
 import { SITE_URL } from "@/lib/site";
+import { getMaxWebhookSecret } from "@/lib/max/config";
 
 const PAYMENT_TICKET_TTL_MS = 15 * 60 * 1000;
 
@@ -56,7 +57,10 @@ export async function getOrCreateMaxPaymentUrl(input: MaxPaymentTicket): Promise
   paymentRequest.searchParams.set("email", input.email.toLowerCase());
   paymentRequest.searchParams.set("rate", String(input.rateIndex));
   const response = await fetch(paymentRequest, {
-    headers: { "x-forwarded-for": `max-bot:${input.maxUserId}` },
+    headers: {
+      "x-forwarded-for": `max-bot:${input.maxUserId}`,
+      "x-max-bot-api-secret": getMaxWebhookSecret(),
+    },
     cache: "no-store",
   });
   const body = (await response.json().catch(() => null)) as {

@@ -1,5 +1,5 @@
 import { getRate } from "@/lib/rates";
-import { createPayment, setMerchantId } from "@/lib/payments-store";
+import { createPayment, getLastKnownPaymentSource, setMerchantId } from "@/lib/payments-store";
 import {
   deleteRecurrent,
   getDueRecurrent,
@@ -47,6 +47,7 @@ async function handleGet(request: Request) {
         amountRub: rate.priceRub,
         title,
         provider: "yookassa",
+        source: await getLastKnownPaymentSource(sub.email),
       });
       const yk = await createRecurrentCharge({
         paymentId,

@@ -1,6 +1,6 @@
 import { trackRequest } from "@/lib/metrics";
 import { consumeMaxPaymentTicket, MaxPaymentTicketError } from "@/lib/max/payment-tickets";
-import { getClientIp } from "@/lib/rate-limit";
+import { getMaxWebhookSecret } from "@/lib/max/config";
 
 function htmlError(message: string, status = 500): Response {
   const escaped = message.replace(/[&<>"']/g, (character) => {
@@ -30,7 +30,10 @@ async function handleGet(request: Request): Promise<Response> {
     paymentRequest.searchParams.set("email", payment.email);
     paymentRequest.searchParams.set("rate", String(payment.rateIndex));
     const response = await fetch(paymentRequest, {
-      headers: { "x-forwarded-for": getClientIp(request) },
+      headers: {
+        "x-forwarded-for": `max-bot:${payment.maxUserId}`,
+        "x-max-bot-api-secret": getMaxWebhookSecret(),
+      },
       cache: "no-store",
     });
     const body = (await response.json().catch(() => null)) as { url?: string } | null;

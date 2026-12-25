@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type MouseEvent } from "react";
 
 interface MetricsData {
   window: string;
@@ -41,6 +41,27 @@ interface MetricsData {
       savetube: number;
       rutster: number;
       unattributed: number;
+    }>;
+  };
+  subscriptions: {
+    summary: {
+      total: number;
+      totalRub: number;
+      site: number;
+      max: number;
+      unattributed: number;
+      siteRub: number;
+      maxRub: number;
+      unattributedRub: number;
+    };
+    timeseries: Array<{
+      bucket: number;
+      site: number;
+      max: number;
+      unattributed: number;
+      siteRub: number;
+      maxRub: number;
+      unattributedRub: number;
     }>;
   };
   topIps: Array<{ ip: string; total: number; blocked: number; forbidden: number }>;
@@ -187,12 +208,15 @@ export default function MetricsDashboard({ email }: { email: string }) {
           </div>
 
           <div className="mt-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 shadow-sm">
-            <h2 className="text-sm font-semibold text-slate-700 dark:text-zinc-200">Загрузки по источникам</h2>
+            <h2 className="text-sm font-semibold text-slate-700 dark:text-zinc-200">Старты скачиваний по источникам</h2>
             <DownloadChart series={data.downloads.timeseries} windowKey={windowKey} />
             <div className="mt-2 flex gap-4 text-xs text-slate-500 dark:text-zinc-400">
               <Legend color="#0284c7" label="Сайт" />
               <Legend color="#8b5cf6" label="MAX" />
             </div>
+            <p className="mt-2 text-xs text-slate-400">
+              Количество начатых скачиваний за интервал точки, не одновременные загрузки. Наведите на график для точных значений.
+            </p>
           </div>
 
           <div className="mt-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 shadow-sm">
@@ -206,6 +230,35 @@ export default function MetricsDashboard({ email }: { email: string }) {
             <p className="mt-2 text-xs text-slate-400">
               Источник — первый переход в бота по размеченной ссылке. Старые события не размечаются задним числом.
             </p>
+          </div>
+
+          <div className="mt-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-slate-700 dark:text-zinc-200">Подписки по каналам</h2>
+              <span className="text-xs text-slate-400">Всего: {data.subscriptions.summary.total}</span>
+            </div>
+            <ChannelChart series={data.subscriptions.timeseries} windowKey={windowKey} metric="count" />
+            <div className="mt-2 flex flex-wrap gap-4 text-xs text-slate-500 dark:text-zinc-400">
+              <Legend color="#0284c7" label={`Сайт: ${data.subscriptions.summary.site}`} />
+              <Legend color="#8b5cf6" label={`MAX: ${data.subscriptions.summary.max}`} />
+              <Legend color="#94a3b8" label={`Без источника: ${data.subscriptions.summary.unattributed}`} />
+            </div>
+            <p className="mt-2 text-xs text-slate-400">
+              Учитываются оплаченные оформления и автопродления за интервал точки. Автопродление сохраняет известный канал предыдущего платежа.
+            </p>
+          </div>
+
+          <div className="mt-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-slate-700 dark:text-zinc-200">Выручка по каналам, ₽</h2>
+              <span className="text-xs text-slate-400">Всего: {data.subscriptions.summary.totalRub} ₽</span>
+            </div>
+            <ChannelChart series={data.subscriptions.timeseries} windowKey={windowKey} metric="rub" />
+            <div className="mt-2 flex flex-wrap gap-4 text-xs text-slate-500 dark:text-zinc-400">
+              <Legend color="#0284c7" label={`Сайт: ${data.subscriptions.summary.siteRub} ₽`} />
+              <Legend color="#8b5cf6" label={`MAX: ${data.subscriptions.summary.maxRub} ₽`} />
+              <Legend color="#94a3b8" label={`Без источника: ${data.subscriptions.summary.unattributedRub} ₽`} />
+            </div>
           </div>
 
           <div className="mt-4 grid gap-4 lg:grid-cols-2">
@@ -346,19 +399,81 @@ const CHART_W = 760;
 const CHART_H = 200;
 const PAD = { top: 10, right: 10, bottom: 24, left: 40 };
 
+interface TooltipLine {
+  label: string;
+  value: string;
+}
+
+interface TooltipState {
+  x: number;
+  y: number;
+  time: string;
+  lines: TooltipLine[];
+}
+
+function useChartTooltip<T>(
+  series: T[],
+  getX: (point: T) => number,
+  format: (point: T) => { time: string; lines: TooltipLine[] },
+) {
+  const [state, setState] = useState<TooltipState | null>(null);
+  const onMouseMove = (event: MouseEvent<SVGSVGElement>) => {
+    if (series.length === 0) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const mouseX = (event.clientX - rect.left) * (CHART_W / rect.width);
+    const closest = series.reduce((best, point) =>
+      Math.abs(getX(point) - mouseX) < Math.abs(getX(best) - mouseX) ? point : best,
+    );
+    const { time, lines } = format(closest);
+    const x = Math.max(8, Math.min(event.clientX - rect.left + 12, rect.width - 230));
+    const y = Math.max(8, event.clientY - rect.top - 64);
+    setState({ x, y, time, lines });
+  };
+  const onMouseLeave = () => setState(null);
+  const tooltip = state ? (
+    <div
+      className="pointer-events-none absolute z-20 min-w-40 max-w-56 rounded-lg bg-slate-900/95 px-3 py-2 text-xs text-white shadow-lg dark:bg-zinc-100 dark:text-zinc-900"
+      style={{ left: state.x, top: state.y }}
+    >
+      <p className="mb-1 font-semibold">{state.time}</p>
+      {state.lines.map((line) => (
+        <p key={line.label}>{line.label}: <b>{line.value}</b></p>
+      ))}
+    </div>
+  ) : null;
+  return { tooltip, onMouseMove, onMouseLeave };
+}
+
+function formatTooltipTime(ms: number, bucketMs: number): string {
+  const day = new Date(ms).toLocaleDateString("ru-RU", { day: "numeric", month: "numeric" });
+  const nextDay = new Date(ms + bucketMs).toLocaleDateString("ru-RU", { day: "numeric", month: "numeric" });
+  if (day !== nextDay) return `${formatTime(ms, true)}–${formatTime(ms + bucketMs, true)}`;
+  return `${day}, ${formatTime(ms, false)}–${formatTime(ms + bucketMs, false)}`;
+}
+
+function bucketMsForWindow(windowKey: string): number {
+  switch (windowKey) {
+    case "15m":
+    case "1h":
+      return 60_000;
+    case "6h":
+      return 5 * 60_000;
+    case "24h":
+      return 15 * 60_000;
+    case "3d":
+      return 60 * 60_000;
+    default:
+      return 60_000;
+  }
+}
+
 // Простой SVG-график без внешних зависимостей: все запросы, отказы (429+403), ошибки (5xx)
 function Chart({ series, windowKey }: { series: MetricsData["timeseries"]; windowKey: string }) {
-  if (series.length === 0) {
-    return (
-      <p className="mt-4 text-center text-sm text-slate-400">Нет данных за выбранный период</p>
-    );
-  }
-
   const plotW = CHART_W - PAD.left - PAD.right;
   const plotH = CHART_H - PAD.top - PAD.bottom;
   const maxY = Math.max(1, ...series.map((p) => p.total));
-  const minX = series[0].bucket;
-  const maxX = series[series.length - 1].bucket;
+  const minX = series[0]?.bucket ?? 0;
+  const maxX = series[series.length - 1]?.bucket ?? 0;
   const spanX = Math.max(1, maxX - minX);
 
   const x = (bucket: number) => PAD.left + ((bucket - minX) / spanX) * plotW;
@@ -369,9 +484,30 @@ function Chart({ series, windowKey }: { series: MetricsData["timeseries"]; windo
 
   const gridValues = [0.25, 0.5, 0.75, 1].map((f) => Math.round(maxY * f));
   const showDate = windowKey === "24h" || windowKey === "3d";
+  const bucketMs = bucketMsForWindow(windowKey);
+  const chartTooltip = useChartTooltip(series, (point) => x(point.bucket), (point) => ({
+    time: formatTooltipTime(point.bucket, bucketMs),
+    lines: [
+      { label: "Все запросы", value: String(point.total) },
+      { label: "Отказы (429 + 403)", value: String(point.blocked + point.forbidden) },
+      { label: "Ошибки (5xx)", value: String(point.errors) },
+    ],
+  }));
+
+  if (series.length === 0) {
+    return (
+      <p className="mt-4 text-center text-sm text-slate-400">Нет данных за выбранный период</p>
+    );
+  }
 
   return (
-    <svg viewBox={`0 0 ${CHART_W} ${CHART_H}`} className="mt-2 w-full">
+    <div className="relative">
+      <svg
+        viewBox={`0 0 ${CHART_W} ${CHART_H}`}
+        className="mt-2 w-full cursor-crosshair"
+        onMouseMove={chartTooltip.onMouseMove}
+        onMouseLeave={chartTooltip.onMouseLeave}
+      >
       {gridValues.map((v) => (
         <g key={v}>
           <line
@@ -401,7 +537,9 @@ function Chart({ series, windowKey }: { series: MetricsData["timeseries"]; windo
         strokeWidth="2"
       />
       <polyline points={line((p) => p.errors)} fill="none" stroke="#dc2626" strokeWidth="2" />
-    </svg>
+      </svg>
+      {chartTooltip.tooltip}
+    </div>
   );
 }
 
@@ -412,17 +550,11 @@ function DownloadChart({
   series: MetricsData["downloads"]["timeseries"];
   windowKey: string;
 }) {
-  if (series.length === 0) {
-    return (
-      <p className="mt-4 text-center text-sm text-slate-400">Нет загрузок за выбранный период</p>
-    );
-  }
-
   const plotW = CHART_W - PAD.left - PAD.right;
   const plotH = CHART_H - PAD.top - PAD.bottom;
   const maxY = Math.max(1, ...series.flatMap((point) => [point.site, point.max]));
-  const minX = series[0].bucket;
-  const maxX = series[series.length - 1].bucket;
+  const minX = series[0]?.bucket ?? 0;
+  const maxX = series[series.length - 1]?.bucket ?? 0;
   const spanX = Math.max(1, maxX - minX);
   const x = (bucket: number) => PAD.left + ((bucket - minX) / spanX) * plotW;
   const y = (value: number) => PAD.top + plotH - (value / maxY) * plotH;
@@ -430,9 +562,30 @@ function DownloadChart({
     series.map((point) => `${x(point.bucket).toFixed(1)},${y(pick(point)).toFixed(1)}`).join(" ");
   const gridValues = [0.25, 0.5, 0.75, 1].map((fraction) => Math.round(maxY * fraction));
   const showDate = windowKey === "24h" || windowKey === "3d";
+  const bucketMs = bucketMsForWindow(windowKey);
+  const chartTooltip = useChartTooltip(series, (point) => x(point.bucket), (point) => ({
+    time: formatTooltipTime(point.bucket, bucketMs),
+    lines: [
+      { label: "Сайт, стартов", value: String(point.site) },
+      { label: "MAX, стартов", value: String(point.max) },
+      { label: "Всего, стартов", value: String(point.site + point.max) },
+    ],
+  }));
+
+  if (series.length === 0) {
+    return (
+      <p className="mt-4 text-center text-sm text-slate-400">Нет загрузок за выбранный период</p>
+    );
+  }
 
   return (
-    <svg viewBox={`0 0 ${CHART_W} ${CHART_H}`} className="mt-2 w-full">
+    <div className="relative">
+      <svg
+        viewBox={`0 0 ${CHART_W} ${CHART_H}`}
+        className="mt-2 w-full cursor-crosshair"
+        onMouseMove={chartTooltip.onMouseMove}
+        onMouseLeave={chartTooltip.onMouseLeave}
+      >
       {gridValues.map((value) => (
         <g key={value}>
           <line
@@ -457,7 +610,9 @@ function DownloadChart({
       </text>
       <polyline points={line((point) => point.site)} fill="none" stroke="#0284c7" strokeWidth="2" />
       <polyline points={line((point) => point.max)} fill="none" stroke="#8b5cf6" strokeWidth="2" />
-    </svg>
+      </svg>
+      {chartTooltip.tooltip}
+    </div>
   );
 }
 
@@ -468,17 +623,11 @@ function ConsentChart({
   series: MetricsData["consents"]["timeseries"];
   windowKey: string;
 }) {
-  if (series.length === 0) {
-    return (
-      <p className="mt-4 text-center text-sm text-slate-400">Нет принятий за выбранный период</p>
-    );
-  }
-
   const plotW = CHART_W - PAD.left - PAD.right;
   const plotH = CHART_H - PAD.top - PAD.bottom;
   const maxY = Math.max(1, ...series.flatMap((point) => [point.savetube, point.rutster, point.unattributed]));
-  const minX = series[0].bucket;
-  const maxX = series[series.length - 1].bucket;
+  const minX = series[0]?.bucket ?? 0;
+  const maxX = series[series.length - 1]?.bucket ?? 0;
   const spanX = Math.max(1, maxX - minX);
   const x = (bucket: number) => PAD.left + ((bucket - minX) / spanX) * plotW;
   const y = (value: number) => PAD.top + plotH - (value / maxY) * plotH;
@@ -486,9 +635,31 @@ function ConsentChart({
     series.map((point) => `${x(point.bucket).toFixed(1)},${y(pick(point)).toFixed(1)}`).join(" ");
   const gridValues = [0.25, 0.5, 0.75, 1].map((fraction) => Math.round(maxY * fraction));
   const showDate = windowKey === "24h" || windowKey === "3d";
+  const bucketMs = bucketMsForWindow(windowKey);
+  const chartTooltip = useChartTooltip(series, (point) => x(point.bucket), (point) => ({
+    time: formatTooltipTime(point.bucket, bucketMs),
+    lines: [
+      { label: "SaveTube, принятий", value: String(point.savetube) },
+      { label: "Rutster, принятий", value: String(point.rutster) },
+      { label: "Без источника, принятий", value: String(point.unattributed) },
+      { label: "Всего, принятий", value: String(point.savetube + point.rutster + point.unattributed) },
+    ],
+  }));
+
+  if (series.length === 0) {
+    return (
+      <p className="mt-4 text-center text-sm text-slate-400">Нет принятий за выбранный период</p>
+    );
+  }
 
   return (
-    <svg viewBox={`0 0 ${CHART_W} ${CHART_H}`} className="mt-2 w-full">
+    <div className="relative">
+      <svg
+        viewBox={`0 0 ${CHART_W} ${CHART_H}`}
+        className="mt-2 w-full cursor-crosshair"
+        onMouseMove={chartTooltip.onMouseMove}
+        onMouseLeave={chartTooltip.onMouseLeave}
+      >
       {gridValues.map((value) => (
         <g key={value}>
           <line
@@ -514,7 +685,97 @@ function ConsentChart({
       <polyline points={line((point) => point.savetube)} fill="none" stroke="#0284c7" strokeWidth="2" />
       <polyline points={line((point) => point.rutster)} fill="none" stroke="#8b5cf6" strokeWidth="2" />
       <polyline points={line((point) => point.unattributed)} fill="none" stroke="#94a3b8" strokeWidth="2" />
-    </svg>
+      </svg>
+      {chartTooltip.tooltip}
+    </div>
+  );
+}
+
+function ChannelChart({
+  series,
+  windowKey,
+  metric,
+}: {
+  series: MetricsData["subscriptions"]["timeseries"];
+  windowKey: string;
+  metric: "count" | "rub";
+}) {
+  const plotW = CHART_W - PAD.left - PAD.right;
+  const plotH = CHART_H - PAD.top - PAD.bottom;
+  const valueKey = metric === "rub" ? "Rub" : "";
+  const getValue = (point: MetricsData["subscriptions"]["timeseries"][number], channel: "site" | "max" | "unattributed") =>
+    point[`${channel}${valueKey}`];
+  const maxY = Math.max(1, ...series.flatMap((point) => [
+    getValue(point, "site"),
+    getValue(point, "max"),
+    getValue(point, "unattributed"),
+  ]));
+  const minX = series[0]?.bucket ?? 0;
+  const maxX = series[series.length - 1]?.bucket ?? 0;
+  const spanX = Math.max(1, maxX - minX);
+  const x = (bucket: number) => PAD.left + ((bucket - minX) / spanX) * plotW;
+  const y = (value: number) => PAD.top + plotH - (value / maxY) * plotH;
+  const line = (channel: "site" | "max" | "unattributed") =>
+    series.map((point) => `${x(point.bucket).toFixed(1)},${y(getValue(point, channel)).toFixed(1)}`).join(" ");
+  const gridValues = [0.25, 0.5, 0.75, 1].map((fraction) => Math.round(maxY * fraction));
+  const showDate = windowKey === "24h" || windowKey === "3d";
+  const bucketMs = bucketMsForWindow(windowKey);
+  const unit = metric === "rub" ? "₽" : "подписок";
+  const chartTooltip = useChartTooltip(series, (point) => x(point.bucket), (point) => ({
+    time: formatTooltipTime(point.bucket, bucketMs),
+    lines: [
+      { label: `Сайт, ${unit}`, value: String(getValue(point, "site")) },
+      { label: `MAX, ${unit}`, value: String(getValue(point, "max")) },
+      { label: `Без источника, ${unit}`, value: String(getValue(point, "unattributed")) },
+      {
+        label: `Всего, ${unit}`,
+        value: String(getValue(point, "site") + getValue(point, "max") + getValue(point, "unattributed")),
+      },
+    ],
+  }));
+
+  if (series.length === 0) {
+    return (
+      <p className="mt-4 text-center text-sm text-slate-400">Нет оплаченных подписок за выбранный период</p>
+    );
+  }
+
+  return (
+    <div className="relative">
+      <svg
+        viewBox={`0 0 ${CHART_W} ${CHART_H}`}
+        className="mt-2 w-full cursor-crosshair"
+        onMouseMove={chartTooltip.onMouseMove}
+        onMouseLeave={chartTooltip.onMouseLeave}
+      >
+      {gridValues.map((value) => (
+        <g key={value}>
+          <line
+            x1={PAD.left}
+            x2={CHART_W - PAD.right}
+            y1={y(value)}
+            y2={y(value)}
+            stroke="#e2e8f0"
+            className="dark:stroke-zinc-700"
+            strokeWidth="1"
+          />
+          <text x={PAD.left - 6} y={y(value) + 3} textAnchor="end" fontSize="10" fill="#94a3b8">
+            {metric === "rub" ? `${value} ₽` : value}
+          </text>
+        </g>
+      ))}
+      <text x={PAD.left} y={CHART_H - 6} fontSize="10" fill="#94a3b8">
+        {formatTime(minX, showDate)}
+      </text>
+      <text x={CHART_W - PAD.right} y={CHART_H - 6} textAnchor="end" fontSize="10" fill="#94a3b8">
+        {formatTime(maxX, showDate)}
+      </text>
+      <polyline points={line("site")} fill="none" stroke="#0284c7" strokeWidth="2" />
+      <polyline points={line("max")} fill="none" stroke="#8b5cf6" strokeWidth="2" />
+      <polyline points={line("unattributed")} fill="none" stroke="#94a3b8" strokeWidth="2" />
+      </svg>
+      {chartTooltip.tooltip}
+    </div>
   );
 }
 

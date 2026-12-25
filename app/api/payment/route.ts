@@ -31,6 +31,11 @@ async function handleGet(request: Request) {
   const { searchParams } = new URL(request.url);
   const rateIndex = Number(searchParams.get("rate"));
   const session = await getSession();
+  const internalSecret = process.env.MAX_WEBHOOK_SECRET?.trim();
+  const source = ip.startsWith("max-bot:") && internalSecret &&
+      request.headers.get("x-max-bot-api-secret") === internalSecret
+    ? "max"
+    : "site";
 
   // email — привязка подписки; receiptEmail — кому чек (могут отличаться у залогиненных)
   let email: string;
@@ -101,6 +106,7 @@ async function handleGet(request: Request) {
         amountRub: rate.priceRub,
         title,
         provider: "yookassa",
+        source,
       });
       let yk;
       try {
@@ -141,6 +147,7 @@ async function handleGet(request: Request) {
       amountRub: rate.priceRub,
       title,
       provider: "tbank",
+      source,
     });
     const result = await initPayment({
       orderId: String(paymentId),

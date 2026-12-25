@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type MouseEvent } from "react";
 import { ChevronDown, ChevronUp, ChevronsUpDown } from "lucide-react";
 import { RATES } from "@/lib/rates";
 import type { SubscriptionStats } from "@/lib/payments-store";
@@ -659,6 +659,10 @@ function formatDay(iso: string): string {
   return `${Number(iso.slice(8, 10))}.${Number(iso.slice(5, 7))}`;
 }
 
+function formatDayTooltip(iso: string): string {
+  return `${formatDay(iso)}.${iso.slice(0, 4)}`;
+}
+
 const CHART_W = 380;
 const CHART_H = 160;
 const CHART_PAD = { top: 8, right: 8, bottom: 22, left: 32 };
@@ -688,11 +692,32 @@ function LinesChart({
   const count = Math.max(1, dates.length);
   const x = (i: number) => CHART_PAD.left + (count > 1 ? (i / (count - 1)) * plotW : plotW / 2);
   const y = (v: number) => CHART_PAD.top + plotH - (v / maxY) * plotH;
+  const [hovered, setHovered] = useState<{ index: number; left: number; top: number } | null>(null);
+
+  function showTooltip(event: MouseEvent<SVGSVGElement>) {
+    if (dates.length === 0) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const svgX = (event.clientX - rect.left) * (CHART_W / rect.width);
+    const index = dates.reduce((closest, _, i) =>
+      Math.abs(x(i) - svgX) < Math.abs(x(closest) - svgX) ? i : closest, 0,
+    );
+    setHovered({
+      index,
+      left: Math.max(8, Math.min(event.clientX - rect.left + 12, Math.max(8, rect.width - 200))),
+      top: Math.max(8, event.clientY - rect.top - 64),
+    });
+  }
 
   return (
     <div>
       <p className="text-xs font-semibold text-slate-700 dark:text-zinc-200">{title}</p>
-      <svg viewBox={`0 0 ${CHART_W} ${CHART_H}`} className="mt-1 w-full">
+      <div className="relative">
+        <svg
+          viewBox={`0 0 ${CHART_W} ${CHART_H}`}
+          className="mt-1 w-full cursor-crosshair"
+          onMouseMove={showTooltip}
+          onMouseLeave={() => setHovered(null)}
+        >
         {[0.5, 1].map((f) => {
           const v = Math.round(maxY * f);
           return (
@@ -731,7 +756,33 @@ function LinesChart({
             strokeWidth="2"
           />
         ))}
-      </svg>
+        {hovered && (
+          <line
+            x1={x(hovered.index)}
+            x2={x(hovered.index)}
+            y1={CHART_PAD.top}
+            y2={CHART_PAD.top + plotH}
+            stroke="#94a3b8"
+            strokeDasharray="3 3"
+            strokeWidth="1"
+          />
+        )}
+        </svg>
+        {hovered && dates[hovered.index] && (
+          <div
+            className="pointer-events-none absolute z-20 min-w-40 max-w-56 rounded-lg bg-slate-900/95 px-3 py-2 text-xs text-white shadow-lg dark:bg-zinc-100 dark:text-zinc-900"
+            style={{ left: hovered.left, top: hovered.top }}
+          >
+            <p className="mb-1 font-semibold">{formatDayTooltip(dates[hovered.index])}</p>
+            {series.map((s) => (
+              <p key={s.label} className="flex items-center gap-1.5">
+                <span className="inline-block size-2 rounded-full" style={{ backgroundColor: s.color }} />
+                {s.label}: <b>{s.points[hovered.index] ?? 0}</b>
+              </p>
+            ))}
+          </div>
+        )}
+      </div>
       <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
         {series.map((s) => {
           const badge = growthBadge(s.current, s.prev);
@@ -750,7 +801,7 @@ function LinesChart({
   );
 }
 
-// Четыре графика динамики: новые подписки, продления, спрос по тарифам, способы оплаты
+// Графики динамики: новые подписки, продления, тарифы, способы оплаты и провайдеры
 function SubscriptionCharts({ stats }: { stats: SubscriptionStats }) {
   const dates = stats.days.map((d) => d.date);
   return (
