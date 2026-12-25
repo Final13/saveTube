@@ -7,15 +7,21 @@ async function handlePost(request: Request): Promise<Response> {
     return Response.json({ message: "Слишком много событий." }, { status: 429 });
   }
   let eventId: unknown;
+  let mediaType: unknown;
   try {
-    eventId = (await request.json()).eventId;
+    const body = await request.json();
+    eventId = body.eventId;
+    mediaType = body.mediaType;
   } catch {
     return Response.json({ message: "Некорректное событие." }, { status: 400 });
   }
-  if (typeof eventId !== "string") {
+  if (
+    typeof eventId !== "string" ||
+    (mediaType !== undefined && mediaType !== "video" && mediaType !== "audio")
+  ) {
     return Response.json({ message: "Некорректное событие." }, { status: 400 });
   }
-  await recordDownloadMetric(eventId, "site");
+  await recordDownloadMetric(eventId, "site", mediaType ?? "legacy_start");
   return Response.json({ ok: true });
 }
 

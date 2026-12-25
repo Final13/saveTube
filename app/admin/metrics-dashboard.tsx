@@ -159,9 +159,9 @@ export default function MetricsDashboard({ email }: { email: string }) {
         <>
           <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-6">
             <Card label="Запросов" value={String(data.summary.total)} />
-            <Card label="Загрузки" value={String(data.downloads.summary.total)} />
-            <Card label="Сайт" value={String(data.downloads.summary.site)} />
-            <Card label="MAX" value={String(data.downloads.summary.max)} />
+            <Card label="Видео" value={String(data.downloads.summary.total)} />
+            <Card label="Сайт, видео" value={String(data.downloads.summary.site)} />
+            <Card label="MAX, видео" value={String(data.downloads.summary.max)} />
             <Card label="Согласия" value={String(data.consents.summary.total)} />
             <Card label="В чате" value={String(data.consents.summary.chat)} />
             <Card label="В миниаппе" value={String(data.consents.summary.webapp)} />
@@ -208,14 +208,14 @@ export default function MetricsDashboard({ email }: { email: string }) {
           </div>
 
           <div className="mt-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 shadow-sm">
-            <h2 className="text-sm font-semibold text-slate-700 dark:text-zinc-200">Старты скачиваний по источникам</h2>
+            <h2 className="text-sm font-semibold text-slate-700 dark:text-zinc-200">Скачанные видео по источникам</h2>
             <DownloadChart series={data.downloads.timeseries} windowKey={windowKey} />
             <div className="mt-2 flex gap-4 text-xs text-slate-500 dark:text-zinc-400">
               <Legend color="#0284c7" label="Сайт" />
               <Legend color="#8b5cf6" label="MAX" />
             </div>
             <p className="mt-2 text-xs text-slate-400">
-              Количество начатых скачиваний за интервал точки, не одновременные загрузки. Наведите на график для точных значений.
+              Завершённые скачивания видео, аудио не учитывается. На сайте — готовый файл передан браузеру, в MAX — успешно отправлен пользователю. Старые события запуска не входят в показатель.
             </p>
           </div>
 
@@ -566,15 +566,15 @@ function DownloadChart({
   const chartTooltip = useChartTooltip(series, (point) => x(point.bucket), (point) => ({
     time: formatTooltipTime(point.bucket, bucketMs),
     lines: [
-      { label: "Сайт, стартов", value: String(point.site) },
-      { label: "MAX, стартов", value: String(point.max) },
-      { label: "Всего, стартов", value: String(point.site + point.max) },
+      { label: "Сайт, видео", value: String(point.site) },
+      { label: "MAX, видео", value: String(point.max) },
+      { label: "Всего, видео", value: String(point.site + point.max) },
     ],
   }));
 
   if (series.length === 0) {
     return (
-      <p className="mt-4 text-center text-sm text-slate-400">Нет загрузок за выбранный период</p>
+      <p className="mt-4 text-center text-sm text-slate-400">Нет скачанных видео за выбранный период</p>
     );
   }
 

@@ -298,6 +298,7 @@ async function runClaimedJob(
       completedAt: Date.now(),
       lastError: null,
     });
+    void recordDownloadMetric(job.id, "max", "video");
     await releaseMaxJob(job.id, owner).catch(() => {});
     await reporter.stop();
     await removeMaxJobFile(config, job.id).catch((error) => {
@@ -335,7 +336,6 @@ async function runClaimedJob(
         lastError: null,
       });
       reporter.set("download", 0);
-      void recordDownloadMetric(job.id, "max");
       const result = await downloadVideoToMp4({
         config,
         jobId: job.id,

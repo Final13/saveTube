@@ -296,7 +296,6 @@ export default function DownloadForm({
     setTotal(segments.length);
     // Фактический старт загрузки — сигнал РСЯ (тест «реклама только при скачивании»)
     window.dispatchEvent(new Event("savetube-download-started"));
-    trackSiteDownload();
     setSlotStates(Array.from({ length: threadsRef.current }, () => "idle"));
     busySlotsRef.current = new Set();
 
@@ -377,6 +376,7 @@ export default function DownloadForm({
       a.download = `${sanitizeFilename(title)}-${quality.qualityLabel}.mp4`;
       document.body.appendChild(a);
       a.click();
+      trackSiteDownload("video");
       a.remove();
       window.URL.revokeObjectURL(objectUrl);
       setDone(true);

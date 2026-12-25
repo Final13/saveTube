@@ -333,7 +333,6 @@ export default function AudioDownloadForm({
     setProcessing(false);
     setProcessingProgress(0);
     window.dispatchEvent(new Event("savetube-download-started"));
-    trackSiteDownload();
     setSlotStates(Array.from({ length: threadsRef.current }, () => "idle"));
     busySlotsRef.current = new Set();
 
@@ -410,6 +409,7 @@ export default function AudioDownloadForm({
       anchor.download = `${sanitizeFilename(metadata.title)}.${format}`;
       document.body.appendChild(anchor);
       anchor.click();
+      trackSiteDownload("audio");
       anchor.remove();
       window.URL.revokeObjectURL(objectUrl);
       setDone(true);

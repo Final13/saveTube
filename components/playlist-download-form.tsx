@@ -286,7 +286,6 @@ export default function PlaylistDownloadForm({
           qualityLabel: prepared.qualityLabel,
           progress: 0,
         });
-        trackSiteDownload();
         const blob = await downloadSegments({
           segments: prepared.segments,
           token: prepared.token,
@@ -313,6 +312,7 @@ export default function PlaylistDownloadForm({
         anchor.download = `${String(index + 1).padStart(2, "0")}-${sanitizeFilename(prepared.title)}-${prepared.qualityLabel}.mp4`;
         document.body.appendChild(anchor);
         anchor.click();
+        trackSiteDownload("video");
         anchor.remove();
         window.setTimeout(() => window.URL.revokeObjectURL(objectUrl), 1000);
         done += 1;
