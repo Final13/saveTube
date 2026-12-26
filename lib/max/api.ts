@@ -147,6 +147,14 @@ export async function editMaxMessage(
   });
 }
 
+export async function deleteMaxMessage(messageId: string, signal?: AbortSignal): Promise<void> {
+  await maxRequest("/messages", {
+    method: "DELETE",
+    query: { message_id: messageId },
+    signal,
+  });
+}
+
 export async function answerMaxCallback(
   callbackId: string,
   notification?: string,

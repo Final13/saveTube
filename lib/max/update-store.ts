@@ -153,6 +153,7 @@ export async function cleanupMaxHistory(): Promise<void> {
   await db.query(
     `DELETE FROM ${tables.jobs}
      WHERE status IN ('completed', 'failed', 'cancelled')
-       AND completed_at < NOW(3) - INTERVAL 30 DAY LIMIT 1000`,
+       AND completed_at < NOW(3) - INTERVAL 30 DAY
+       AND (delivery_delete_after IS NULL OR delivery_deleted_at IS NOT NULL) LIMIT 1000`,
   );
 }

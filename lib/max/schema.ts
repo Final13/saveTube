@@ -190,6 +190,10 @@ export function ensureMaxBotSchema(): Promise<void> {
           status VARCHAR(24) NOT NULL DEFAULT 'new',
           progress TINYINT UNSIGNED NOT NULL DEFAULT 0,
           message_id VARCHAR(128) NULL,
+          delivery_message_id VARCHAR(128) NULL,
+          delivery_delete_after DATETIME(3) NULL,
+          delivery_deleted_at DATETIME(3) NULL,
+          delivery_delete_attempts INT UNSIGNED NOT NULL DEFAULT 0,
           file_path TEXT NULL,
           file_size BIGINT UNSIGNED NULL,
           upload_url TEXT NULL,
@@ -209,7 +213,8 @@ export function ensureMaxBotSchema(): Promise<void> {
           KEY idx_max_jobs_queue (status, available_at, created_at),
           KEY idx_max_jobs_lease (lease_owner, lease_until),
           KEY idx_max_jobs_user (max_user_id, status, created_at),
-          KEY idx_max_jobs_app_user (app_user_id, status)
+          KEY idx_max_jobs_app_user (app_user_id, status),
+          KEY idx_max_jobs_delivery_delete (delivery_delete_after)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
       const requiredJobColumns = [
@@ -228,6 +233,22 @@ export function ensureMaxBotSchema(): Promise<void> {
         {
           name: "delivery_fallback",
           definition: "TINYINT(1) NOT NULL DEFAULT 0 AFTER delivery_mode",
+        },
+        {
+          name: "delivery_message_id",
+          definition: "VARCHAR(128) NULL AFTER message_id",
+        },
+        {
+          name: "delivery_delete_after",
+          definition: "DATETIME(3) NULL AFTER delivery_message_id",
+        },
+        {
+          name: "delivery_deleted_at",
+          definition: "DATETIME(3) NULL AFTER delivery_delete_after",
+        },
+        {
+          name: "delivery_delete_attempts",
+          definition: "INT UNSIGNED NOT NULL DEFAULT 0 AFTER delivery_deleted_at",
         },
       ];
       const requiredColumns = [
@@ -251,6 +272,20 @@ export function ensureMaxBotSchema(): Promise<void> {
           );
         } catch (error) {
           if ((error as { errno?: number }).errno !== 1060) throw error;
+        }
+      }
+      const deliveryDeleteIndex = (await db.query(
+        `SELECT 1 FROM information_schema.STATISTICS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ? LIMIT 1`,
+        [tables.jobs, "idx_max_jobs_delivery_delete"],
+      )) as unknown[];
+      if (!deliveryDeleteIndex.length) {
+        try {
+          await db.query(
+            `ALTER TABLE ${tables.jobs} ADD INDEX idx_max_jobs_delivery_delete (delivery_delete_after)`,
+          );
+        } catch (error) {
+          if ((error as { errno?: number }).errno !== 1061) throw error;
         }
       }
     })();

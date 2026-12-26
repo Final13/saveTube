@@ -15,7 +15,6 @@ import {
   hasAcceptedMaxTerms,
   MAX_ACCEPT_TERMS_CALLBACK,
 } from "@/lib/max/consent";
-import type { MaxProcessingEstimate } from "@/lib/max/estimate";
 import { createMaxPaymentTicket, getOrCreateMaxPaymentUrl } from "@/lib/max/payment-tickets";
 import { MAX_CONSENT_TEXT } from "@/lib/max/terms";
 import {
@@ -139,6 +138,7 @@ function helpText(): string {
   return [
     "Пришлите ссылку на видео RuTube — я предложу качество и формат, скачаю ролик и отправлю его здесь.",
     "Видео с плеером MAX — до 250 МБ, файл MP4 — до 4 ГБ. Для файлов больше 4 ГБ используйте SaveTube на сайте.",
+    "Сообщения с видео и файлами удаляются через 24 часа — сохраните нужное заранее.",
     "",
     "Команды:",
     "/start — привязать аккаунт и проверить доступ",
@@ -414,25 +414,10 @@ function maxMinutesText(minutes: number): string {
   return `${value} минут`;
 }
 
-function maxRemainingText(waitingMinutes: number, estimate?: MaxProcessingEstimate): string | null {
-  if (!estimate) return null;
-  const fromMinutes = Math.max(0, Math.floor(estimate.fromMinutes - waitingMinutes));
-  const toMinutes = Math.max(0, Math.ceil(estimate.toMinutes - waitingMinutes));
-  if (toMinutes === 0) return "Обработка занимает больше времени, чем ожидалось.";
-  if (fromMinutes === 0) return `Ориентировочно: ещё до ${maxMinutesText(toMinutes)}`;
-  if (fromMinutes === toMinutes) return `Ориентировочно: ещё ${maxMinutesText(toMinutes)}`;
-  return `Ориентировочно: ещё ${fromMinutes}–${maxMinutesText(toMinutes)}`;
-}
-
-export function maxProcessingText(
-  job: MaxJob,
-  waitingMinutes: number,
-  estimate?: MaxProcessingEstimate,
-): string {
-  const remaining = maxRemainingText(waitingMinutes, estimate);
+export function maxProcessingText(job: MaxJob, waitingMinutes: number): string {
   const processingLabel =
     job.deliveryMode === "file" ? "MAX обрабатывает файл…" : "MAX обрабатывает видео…";
-  return `${job.title ?? "Видео RuTube"}${maxDeliveryNotice(job)}\n\n${maxUploadedStages(job)}\n\n${processingLabel}\nОжидание: ${maxMinutesText(waitingMinutes)}${remaining ? `\n${remaining}` : ""}\nПроцент этой стадии MAX не предоставляет.\n${maxHeartbeatText()}`;
+  return `${job.title ?? "Видео RuTube"}${maxDeliveryNotice(job)}\n\n${maxUploadedStages(job)}\n\n${processingLabel}\nОжидание: ${maxMinutesText(waitingMinutes)}\nПроцент этой стадии MAX не предоставляет.\n${maxHeartbeatText()}`;
 }
 
 export function maxSendingText(job: MaxJob): string {
@@ -447,10 +432,11 @@ export function maxDownloadName(job: MaxJob): string {
 
 export function maxAttachmentText(job: MaxJob): string {
   const title = job.title ?? "Видео RuTube";
+  const retention = "\n\n⏰ Это сообщение будет удалено через 24 часа. Сохраните видео заранее.";
   if (job.deliveryFallback) {
-    return `${title}\n\nФайл больше 250 МБ. Как видео MAX позволяет отправлять только до 250 МБ, поэтому вот файл.`;
+    return `${title}\n\nФайл больше 250 МБ. Как видео MAX позволяет отправлять только до 250 МБ, поэтому вот файл.${retention}`;
   }
-  return title;
+  return `${title}${retention}`;
 }
 
 export async function prepareMaxJob(job: MaxJob): Promise<void> {

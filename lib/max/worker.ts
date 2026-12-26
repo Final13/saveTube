@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
   getMaxMe,
+  deleteMaxMessage,
   sendMaxFile,
   sendMaxMessage,
   sendMaxVideo,
@@ -49,6 +50,9 @@ import {
   heartbeatMaxJob,
   listMaxQueuedJobsWithMessages,
   listMaxSpoolProtectedFiles,
+  listMaxDeliveriesToDelete,
+  markMaxDeliveryDeleted,
+  deferMaxDeliveryDeletion,
   recoverUncertainMaxSends,
   releaseMaxJob,
   retryMaxJob,
@@ -58,7 +62,6 @@ import {
   type MaxJobStatus,
 } from "@/lib/max/job-store";
 import { recordDownloadMetric } from "@/lib/download-metrics";
-import { estimateMaxProcessingTime, type MaxProcessingEstimate } from "@/lib/max/estimate";
 import {
   claimMaxPaymentNotification,
   completeMaxPaymentNotification,
@@ -76,19 +79,11 @@ import {
 } from "@/lib/max/update-store";
 
 const execFileAsync = promisify(execFile);
-const processingMessageMinutes = new Map<string, number>();
-const processingEstimates = new Map<string, Promise<MaxProcessingEstimate>>();
+const DELIVERY_MESSAGE_TTL_MS = 24 * 60 * 60 * 1000;
+const DELIVERY_DELETE_SPACING_MS = 600;
+let deliveryCleanupRunning = false;
 const queueMessageKeys = new Map<string, string>();
 let queueMessagesRunning = false;
-
-function processingEstimateFor(job: MaxJob): Promise<MaxProcessingEstimate> {
-  let estimate = processingEstimates.get(job.id);
-  if (!estimate) {
-    estimate = estimateMaxProcessingTime(job);
-    processingEstimates.set(job.id, estimate);
-  }
-  return estimate;
-}
 
 class ProgressReporter {
   private phase: "download" | "upload" | "process" | "send" = "download";
@@ -103,10 +98,6 @@ class ProgressReporter {
   }
 
   setJob(job: MaxJob): void {
-    if (["queued", "downloading", "uploading", "completed", "send_unknown"].includes(job.status)) {
-      processingMessageMinutes.delete(job.id);
-      processingEstimates.delete(job.id);
-    }
     this.job = job;
   }
 
@@ -134,17 +125,11 @@ class ProgressReporter {
         : null;
     const key = `${label}:${rounded}:${waitingMinutes ?? ""}:${Math.floor(Date.now() / 10_000)}`;
     if (key === this.lastPublished) return;
-    if (phase === "process" && processingMessageMinutes.get(job.id) === waitingMinutes) return;
     this.lastPublished = key;
-    if (phase === "process" && waitingMinutes !== null) {
-      processingMessageMinutes.set(job.id, waitingMinutes);
-    }
-    const estimatePromise = phase === "process" ? processingEstimateFor(job) : null;
     this.chain = this.chain.then(async () => {
-      const estimate = estimatePromise ? await estimatePromise : undefined;
       const text =
         phase === "process"
-          ? maxProcessingText(job, waitingMinutes ?? 0, estimate)
+          ? maxProcessingText(job, waitingMinutes ?? 0)
           : phase === "send"
             ? maxSendingText(job)
             : maxProgressText(job, label, rounded);
@@ -153,9 +138,7 @@ class ProgressReporter {
           console.error(`MAX progress save failed for ${job.id}:`, error);
         },
       );
-      await editMaxJobMessage(job, text, [
-        [{ type: "callback", text: "Отменить", payload: `c:${job.id}` }],
-      ]);
+      await editMaxJobMessage(job, text, cancelButton(job.id));
     });
   }
 
@@ -248,9 +231,15 @@ async function runClaimedJob(
     reporter.set(alreadyWaiting ? "process" : "send", 1);
     await reporter.flush();
     await setStage("sending", 100);
+    let deliveryMessageId: string | null = null;
     try {
       const send = job.deliveryMode === "file" ? sendMaxFile : sendMaxVideo;
-      await send(job.maxUserId, job.uploadToken, maxAttachmentText(job), controller.signal);
+      deliveryMessageId = await send(
+        job.maxUserId,
+        job.uploadToken,
+        maxAttachmentText(job),
+        controller.signal,
+      );
     } catch (error) {
       if (controller.signal.aborted && controller.signal.reason instanceof MaxCancelledError) {
         throw controller.signal.reason;
@@ -294,8 +283,13 @@ async function runClaimedJob(
       }
       throw error;
     }
+    if (!deliveryMessageId) throw new Error("MAX не вернул id отправленного сообщения.");
     await setStage("completed", 100, {
       completedAt: Date.now(),
+      deliveryMessageId,
+      deliveryDeleteAfter: Date.now() + DELIVERY_MESSAGE_TTL_MS,
+      deliveryDeletedAt: null,
+      deliveryDeleteAttempts: 0,
       lastError: null,
     });
     void recordDownloadMetric(job.id, "max", "video");
@@ -306,7 +300,7 @@ async function runClaimedJob(
     });
     await editMaxJobMessage(
       job,
-      `${job.title ?? "Видео"}\n\nГотово — ${job.deliveryMode === "file" ? "файл отправлен" : "видео отправлено"} выше.`,
+      `${job.title ?? "Видео"}\n\nГотово — ${job.deliveryMode === "file" ? "файл отправлен" : "видео отправлено"} выше.\n⏰ Сообщение с файлом будет удалено через 24 часа.`,
     );
   };
 
@@ -432,8 +426,6 @@ async function runClaimedJob(
       await reporter.stop();
       const current = await getMaxJob(job.id).catch(() => null);
       if (current?.status === "cancelled") {
-        processingMessageMinutes.delete(job.id);
-        processingEstimates.delete(job.id);
         await editMaxJobMessage(current, `${current.title ?? "Видео"}\n\nЗадача отменена.`, [
           [{ type: "callback", text: "Повторить", payload: `r:${current.id}` }],
         ]);
@@ -473,8 +465,6 @@ async function runClaimedJob(
     });
     await reporter.stop();
     if (outcome === "failed") {
-      processingMessageMinutes.delete(job.id);
-      processingEstimates.delete(job.id);
       await notifyFailedJob(job, error);
     } else if (job.messageId) {
       await editMaxJobMessage(
@@ -522,6 +512,43 @@ async function refreshMaxQueuedMessages(): Promise<void> {
   }
 }
 
+export async function cleanupMaxDeliveredMessages(): Promise<void> {
+  if (deliveryCleanupRunning) return;
+  deliveryCleanupRunning = true;
+  try {
+    const deliveries = await listMaxDeliveriesToDelete();
+    for (const [index, delivery] of deliveries.entries()) {
+      if (index > 0) {
+        await new Promise((resolve) => setTimeout(resolve, DELIVERY_DELETE_SPACING_MS));
+      }
+      try {
+        await deleteMaxMessage(delivery.messageId);
+      } catch (error) {
+        const alreadyDeleted =
+          error instanceof MaxApiError &&
+          (error.status === 404 || error.code === "message.not.found");
+        if (!alreadyDeleted) {
+          await deferMaxDeliveryDeletion(delivery.jobId, delivery.attempts);
+          console.error(`MAX delivery deletion failed for job ${delivery.jobId}:`, error);
+          continue;
+        }
+      }
+      await markMaxDeliveryDeleted(delivery.jobId, delivery.messageId);
+      const job = await getMaxJob(delivery.jobId);
+      if (job) {
+        await editMaxJobMessage(
+          job,
+          `${job.title ?? "Видео"}\n\n⏰ 24 часа прошло — сообщение с файлом удалено. Для повторной загрузки отправьте ссылку ещё раз.`,
+        );
+      }
+    }
+  } catch (error) {
+    console.error("MAX delivery cleanup failed:", error);
+  } finally {
+    deliveryCleanupRunning = false;
+  }
+}
+
 export async function runMaxBotWorker(): Promise<void> {
   const config = getMaxBotConfig();
   getMaxBotToken();
@@ -540,6 +567,7 @@ export async function runMaxBotWorker(): Promise<void> {
   });
   await subscribeMaxWebhook({ url: webhookUrl, secret: webhookSecret });
   await cleanupMaxSpool(config, await listMaxSpoolProtectedFiles());
+  await cleanupMaxDeliveredMessages();
   await cleanupMaxHistory();
   const recovered = await recoverUncertainMaxSends();
   for (const job of recovered) {
@@ -562,8 +590,6 @@ export async function runMaxBotWorker(): Promise<void> {
 
   const controls = {
     cancelJob(jobId: string) {
-      processingMessageMinutes.delete(jobId);
-      processingEstimates.delete(jobId);
       active.get(jobId)?.abort(new MaxCancelledError());
     },
     cancelUserJobs(maxUserId: string) {
@@ -661,6 +687,7 @@ export async function runMaxBotWorker(): Promise<void> {
     void pumpPaymentNotifications();
   }, 1_000);
   const maintenance = setInterval(() => {
+    void cleanupMaxDeliveredMessages();
     void cleanupMaxHistory().catch(() => {});
     void recoverUncertainMaxSends().catch(() => {});
     void listMaxSpoolProtectedFiles()
@@ -684,7 +711,7 @@ export async function runMaxBotWorker(): Promise<void> {
     clearInterval(maintenance);
     clearInterval(queueMessages);
     for (const controller of active.values()) controller.abort(new MaxCancelledError());
-    while (updatesRunning || jobsRunning || paymentNotificationsRunning || queueMessagesRunning || active.size > 0) {
+    while (updatesRunning || jobsRunning || paymentNotificationsRunning || queueMessagesRunning || deliveryCleanupRunning || active.size > 0) {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     await requireMaxDb().end();

@@ -36,6 +36,10 @@ export interface MaxJob {
   status: MaxJobStatus;
   progress: number;
   messageId: string | null;
+  deliveryMessageId: string | null;
+  deliveryDeleteAfter: number | null;
+  deliveryDeletedAt: number | null;
+  deliveryDeleteAttempts: number;
   filePath: string | null;
   fileSize: number | null;
   uploadUrl: string | null;
@@ -94,9 +98,11 @@ export function calculateMaxQueueInfo(
 
 const JOB_SELECT = `id, max_user_id, chat_id, app_user_id, video_id, source_url, title,
   duration_sec, qualities_json, selected_quality, delivery_mode, delivery_fallback,
-  status, progress, message_id, file_path,
+  status, progress, message_id, delivery_message_id, delivery_delete_attempts, file_path,
   file_size, upload_url, upload_token, upload_offset, upload_checkpoint_valid,
   attempts, last_error, lease_owner,
+  UNIX_TIMESTAMP(delivery_delete_after) * 1000 AS delivery_delete_after_ms,
+  UNIX_TIMESTAMP(delivery_deleted_at) * 1000 AS delivery_deleted_ms,
   UNIX_TIMESTAMP(processing_started_at) * 1000 AS processing_started_ms,
   UNIX_TIMESTAMP(created_at) * 1000 AS created_ms`;
 
@@ -122,6 +128,11 @@ function parseJob(row: Record<string, unknown>): MaxJob {
     status: String(row.status) as MaxJobStatus,
     progress: Number(row.progress),
     messageId: row.message_id ? String(row.message_id) : null,
+    deliveryMessageId: row.delivery_message_id ? String(row.delivery_message_id) : null,
+    deliveryDeleteAfter:
+      row.delivery_delete_after_ms === null ? null : Number(row.delivery_delete_after_ms),
+    deliveryDeletedAt: row.delivery_deleted_ms === null ? null : Number(row.delivery_deleted_ms),
+    deliveryDeleteAttempts: Number(row.delivery_delete_attempts),
     filePath: row.file_path ? String(row.file_path) : null,
     fileSize: row.file_size === null ? null : Number(row.file_size),
     uploadUrl: row.upload_url ? String(row.upload_url) : null,
@@ -295,6 +306,10 @@ export interface MaxJobPatch {
   status?: MaxJobStatus;
   progress?: number;
   messageId?: string | null;
+  deliveryMessageId?: string | null;
+  deliveryDeleteAfter?: number | null;
+  deliveryDeletedAt?: number | null;
+  deliveryDeleteAttempts?: number;
   filePath?: string | null;
   fileSize?: number | null;
   uploadUrl?: string | null;
@@ -319,6 +334,8 @@ export async function updateMaxJob(id: string, patch: MaxJobPatch, owner?: strin
     status: patch.status,
     progress: patch.progress,
     message_id: patch.messageId,
+    delivery_message_id: patch.deliveryMessageId,
+    delivery_delete_attempts: patch.deliveryDeleteAttempts,
     file_path: patch.filePath,
     file_size: patch.fileSize,
     upload_url: patch.uploadUrl,
@@ -342,6 +359,14 @@ export async function updateMaxJob(id: string, patch: MaxJobPatch, owner?: strin
   if (patch.processingStartedAt !== undefined) {
     assignments.push("processing_started_at = FROM_UNIXTIME(? / 1000)");
     values.push(patch.processingStartedAt);
+  }
+  if (patch.deliveryDeleteAfter !== undefined) {
+    assignments.push("delivery_delete_after = FROM_UNIXTIME(? / 1000)");
+    values.push(patch.deliveryDeleteAfter);
+  }
+  if (patch.deliveryDeletedAt !== undefined) {
+    assignments.push("delivery_deleted_at = FROM_UNIXTIME(? / 1000)");
+    values.push(patch.deliveryDeletedAt);
   }
   if (patch.completedAt !== undefined) {
     assignments.push("completed_at = FROM_UNIXTIME(? / 1000)");
@@ -503,6 +528,50 @@ export async function retryMaxJobAndCompleteUpdate(
       ];
     })
     .commit();
+}
+
+export interface MaxDeliveryForDeletion {
+  jobId: string;
+  messageId: string;
+  attempts: number;
+}
+
+export async function listMaxDeliveriesToDelete(): Promise<MaxDeliveryForDeletion[]> {
+  await ensureMaxBotSchema();
+  const rows = (await requireMaxDb().query(
+    `SELECT id AS job_id, delivery_message_id AS message_id,
+     delivery_delete_attempts AS attempts
+     FROM ${maxTables().jobs}
+     WHERE status = 'completed' AND delivery_message_id IS NOT NULL
+       AND delivery_delete_after IS NOT NULL AND delivery_delete_after <= NOW(3)
+       AND delivery_deleted_at IS NULL
+     ORDER BY delivery_delete_after LIMIT 2`,
+  )) as Array<Record<string, unknown>>;
+  return rows.map((row) => ({
+    jobId: String(row.job_id),
+    messageId: String(row.message_id),
+    attempts: Number(row.attempts),
+  }));
+}
+
+export async function markMaxDeliveryDeleted(jobId: string, messageId: string): Promise<void> {
+  await requireMaxDb().query(
+    `UPDATE ${maxTables().jobs}
+     SET delivery_deleted_at = NOW(3), delivery_delete_after = NULL
+     WHERE id = ? AND delivery_message_id = ? AND delivery_deleted_at IS NULL`,
+    [jobId, messageId],
+  );
+}
+
+export async function deferMaxDeliveryDeletion(jobId: string, attempts: number): Promise<void> {
+  const delayMs = Math.min(60 * 60 * 1000, 60_000 * 2 ** Math.min(Math.max(0, attempts), 6));
+  await requireMaxDb().query(
+    `UPDATE ${maxTables().jobs}
+     SET delivery_delete_attempts = delivery_delete_attempts + 1,
+       delivery_delete_after = FROM_UNIXTIME(? / 1000)
+     WHERE id = ? AND delivery_deleted_at IS NULL`,
+    [Date.now() + delayMs, jobId],
+  );
 }
 
 export async function recoverUncertainMaxSends(): Promise<MaxJob[]> {
