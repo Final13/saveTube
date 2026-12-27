@@ -25,6 +25,7 @@ import {
   maxSendingText,
   prepareMaxJob,
   MaxAccessError,
+  type MaxLiveProgress,
 } from "@/lib/max/bot";
 import {
   MAX_BOT_COMMANDS,
@@ -106,7 +107,7 @@ class ProgressReporter {
     this.ratio = Math.max(0, Math.min(1, ratio));
   }
 
-  private snapshot(): { percent: number; label: string } {
+  snapshot(): MaxLiveProgress {
     if (this.phase === "upload") return { percent: this.ratio * 100, label: "Загрузка в MAX" };
     if (this.phase === "process") return { percent: 100, label: "MAX обрабатывает видео" };
     if (this.phase === "send") return { percent: 100, label: "Отправка видео в чат" };
@@ -158,6 +159,8 @@ class ProgressReporter {
   }
 }
 
+const activeReporters = new Map<string, ProgressReporter>();
+
 async function notifyFailedJob(job: MaxJob, error: unknown): Promise<void> {
   const text = `${job.title ?? "Видео RuTube"}\n\n${friendlyMaxJobError(error)}`;
   const retry = [{ type: "callback" as const, text: "Повторить", payload: `r:${job.id}` }];
@@ -190,6 +193,7 @@ async function runClaimedJob(
   const owner = claimed.leaseOwner;
   if (!owner) throw new Error("MAX job lease is missing");
   const reporter = new ProgressReporter(job);
+  activeReporters.set(job.id, reporter);
   let heartbeatFailures = 0;
   const heartbeat = setInterval(() => {
     void heartbeatMaxJob(job.id, owner)
@@ -477,6 +481,7 @@ async function runClaimedJob(
     clearInterval(heartbeat);
     clearTimeout(timeout);
     await reporter.stop();
+    activeReporters.delete(job.id);
   }
 }
 
@@ -598,6 +603,9 @@ export async function runMaxBotWorker(): Promise<void> {
           if (job?.maxUserId === maxUserId) controller.abort(new MaxCancelledError());
         });
       }
+    },
+    getJobProgress(jobId: string): MaxLiveProgress | null {
+      return activeReporters.get(jobId)?.snapshot() ?? null;
     },
   };
 

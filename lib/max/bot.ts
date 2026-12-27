@@ -44,9 +44,15 @@ import {
 import { parseMaxUpdate } from "@/lib/max/update";
 import { completeMaxUpdate, type MaxInboxUpdate } from "@/lib/max/update-store";
 
+export interface MaxLiveProgress {
+  percent: number;
+  label: string;
+}
+
 export interface MaxWorkerControls {
   cancelJob(jobId: string): void;
   cancelUserJobs(maxUserId: string): void;
+  getJobProgress(jobId: string): MaxLiveProgress | null;
 }
 
 export class MaxAccessError extends Error {}
@@ -481,7 +487,13 @@ export async function prepareMaxJob(job: MaxJob): Promise<void> {
   }
 }
 
-async function maxCurrentStatusText(job: MaxJob): Promise<string> {
+export async function maxCurrentStatusText(
+  job: MaxJob,
+  liveProgress?: MaxLiveProgress | null,
+): Promise<string> {
+  if (liveProgress && (job.status === "downloading" || job.status === "uploading")) {
+    return maxProgressText(job, liveProgress.label, liveProgress.percent);
+  }
   if (job.status === "ready_to_send") {
     const waitingMinutes = job.processingStartedAt
       ? Math.max(0, Math.floor((Date.now() - job.processingStartedAt) / 60_000))
@@ -586,8 +598,15 @@ async function handleCallback(update: MaxInboxUpdate, controls: MaxWorkerControl
 
     await assertMaxJobAccess(job);
     if (action === "s") {
-      await answerMaxCallback(context.callbackId, "Статус обновлён.");
-      await editMaxJobMessage(job, await maxCurrentStatusText(job), cancelButton(job.id));
+      const liveProgress = controls.getJobProgress(job.id);
+      const notification =
+        liveProgress && (job.status === "downloading" || job.status === "uploading")
+          ? `${liveProgress.label}: ${Math.round(liveProgress.percent)}%`
+          : job.status === "ready_to_send"
+            ? "MAX ещё обрабатывает файл. Процент этой стадии недоступен."
+            : "Статус обновлён.";
+      await answerMaxCallback(context.callbackId, notification);
+      await editMaxJobMessage(job, await maxCurrentStatusText(job, liveProgress), cancelButton(job.id));
       await completeMaxUpdate(update.key, update.leaseOwner);
       return;
     }
