@@ -50,6 +50,7 @@ import {
   getMaxJobQueueInfo,
   heartbeatMaxJob,
   listMaxQueuedJobsWithMessages,
+  listMaxProcessingJobsWithMessages,
   listMaxSpoolProtectedFiles,
   listMaxDeliveriesToDelete,
   markMaxDeliveryDeleted,
@@ -120,17 +121,13 @@ class ProgressReporter {
     const job = this.job;
     const { percent, label } = this.snapshot();
     const rounded = Math.round(percent);
-    const waitingMinutes =
-      phase === "process"
-        ? Math.max(0, Math.floor((Date.now() - (job.processingStartedAt ?? Date.now())) / 60_000))
-        : null;
-    const key = `${label}:${rounded}:${waitingMinutes ?? ""}:${Math.floor(Date.now() / 10_000)}`;
+    const key = `${label}:${rounded}:${Math.floor(Date.now() / 10_000)}`;
     if (key === this.lastPublished) return;
     this.lastPublished = key;
     this.chain = this.chain.then(async () => {
       const text =
         phase === "process"
-          ? maxProcessingText(job, waitingMinutes ?? 0)
+          ? maxProcessingText(job)
           : phase === "send"
             ? maxSendingText(job)
             : maxProgressText(job, label, rounded);
@@ -512,6 +509,11 @@ async function refreshMaxQueuedMessages(): Promise<void> {
       queueMessageKeys.set(job.id, key);
       await editMaxJobMessage(job, maxProgressText(job, phase, 0, queue), cancelButton(job.id));
     }
+    const processingJobs = await listMaxProcessingJobsWithMessages();
+    for (const job of processingJobs) {
+      if (activeReporters.has(job.id)) continue;
+      await editMaxJobMessage(job, maxProcessingText(job), cancelButton(job.id));
+    }
   } finally {
     queueMessagesRunning = false;
   }
@@ -678,7 +680,11 @@ export async function runMaxBotWorker(): Promise<void> {
           sent = true;
           await completeMaxPaymentNotification(notification.paymentId, owner);
         } catch (error) {
-          await retryMaxPaymentNotification(notification, error, sent || error instanceof MaxNetworkError);
+          await retryMaxPaymentNotification(
+            notification,
+            error,
+            sent || error instanceof MaxNetworkError,
+          );
           console.error(`MAX payment notification ${notification.paymentId} failed:`, error);
         }
       }
@@ -719,7 +725,14 @@ export async function runMaxBotWorker(): Promise<void> {
     clearInterval(maintenance);
     clearInterval(queueMessages);
     for (const controller of active.values()) controller.abort(new MaxCancelledError());
-    while (updatesRunning || jobsRunning || paymentNotificationsRunning || queueMessagesRunning || deliveryCleanupRunning || active.size > 0) {
+    while (
+      updatesRunning ||
+      jobsRunning ||
+      paymentNotificationsRunning ||
+      queueMessagesRunning ||
+      deliveryCleanupRunning ||
+      active.size > 0
+    ) {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     await requireMaxDb().end();

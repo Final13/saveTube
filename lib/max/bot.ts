@@ -1,6 +1,7 @@
 import { findUserById } from "@/lib/auth/user-store";
 import { hasActiveSubscription } from "@/lib/payments-store";
 import { RATES } from "@/lib/rates";
+import { getPaymentProvider } from "@/lib/settings-store";
 import { getVideoInfo, parseRutubeUrl, RutubeApiError } from "@/lib/rutube";
 import { SITE_URL } from "@/lib/site";
 import { answerMaxCallback, editMaxMessage, sendMaxMessage, type MaxButton } from "@/lib/max/api";
@@ -10,11 +11,7 @@ import {
   handleMaxChatLoginText,
   redactMaxAuthPayload,
 } from "@/lib/max/chat-auth";
-import {
-  acceptMaxTerms,
-  hasAcceptedMaxTerms,
-  MAX_ACCEPT_TERMS_CALLBACK,
-} from "@/lib/max/consent";
+import { acceptMaxTerms, hasAcceptedMaxTerms, MAX_ACCEPT_TERMS_CALLBACK } from "@/lib/max/consent";
 import { createMaxPaymentTicket, getOrCreateMaxPaymentUrl } from "@/lib/max/payment-tickets";
 import { MAX_CONSENT_TEXT } from "@/lib/max/terms";
 import {
@@ -67,12 +64,17 @@ function rateEmoji(index: number): string {
   return ["⚡", "🔥", "👑"][index] ?? "💳";
 }
 
-function ratesText(): string {
-  return RATES.map((rate, index) =>
+async function ratesText(): Promise<string> {
+  const rates = RATES.map((rate, index) =>
     rate.hidden ? null : `${rateEmoji(index)} ${rate.title} — ${rate.priceRub} ₽`,
   )
     .filter(Boolean)
     .join("\n");
+  const renewalNotice =
+    (await getPaymentProvider()) === "yookassa"
+      ? "\n\nОплата оформляет подписку с автопродлением. Отключить его можно в любой момент в личном кабинете."
+      : "";
+  return `${rates}${renewalNotice}`;
 }
 
 function webAppName(): string {
@@ -204,12 +206,17 @@ async function handleStart(maxUserId: string, chatId: string): Promise<void> {
       `Аккаунт: ${access.user.email}`,
       access.active
         ? "✅ Подписка активна. Пришлите ссылку на видео RuTube."
-        : `❌ Активной подписки нет.\nВыберите тариф:\n${ratesText()}`,
+        : `❌ Активной подписки нет.\nВыберите тариф:\n${await ratesText()}`,
     ].join("\n\n"),
     ...(access.active
       ? {}
       : {
-          attachments: [{ type: "inline_keyboard" as const, payload: { buttons: await paymentButtonRows(maxUserId) } }],
+          attachments: [
+            {
+              type: "inline_keyboard" as const,
+              payload: { buttons: await paymentButtonRows(maxUserId) },
+            },
+          ],
         }),
   });
 }
@@ -256,7 +263,12 @@ async function handleUrl(
       if (auth.kind === "linked") {
         attachments = auth.active
           ? undefined
-          : [{ type: "inline_keyboard" as const, payload: { buttons: await paymentButtonRows(maxUserId) } }];
+          : [
+              {
+                type: "inline_keyboard" as const,
+                payload: { buttons: await paymentButtonRows(maxUserId) },
+              },
+            ];
       } else if (auth.kind === "prompt") {
         const ticket = await createMaxLinkTicket(maxUserId, chatId);
         attachments = [
@@ -284,7 +296,7 @@ async function handleUrl(
               `Аккаунт: ${auth.email}`,
               auth.active
                 ? "✅ Подписка активна. Пришлите ссылку на видео RuTube."
-                : `❌ Активной подписки нет.\nВыберите тариф:\n${ratesText()}`,
+                : `❌ Активной подписки нет.\nВыберите тариф:\n${await ratesText()}`,
             ].join("\n\n")
           : auth.text;
       await sendMaxMessage(maxUserId, {
@@ -314,8 +326,10 @@ async function handleUrl(
   }
   if (!access.active) {
     await sendMaxMessage(maxUserId, {
-      text: `❌ Скачивание в боте доступно только по подписке.\n\nВыберите тариф:\n${ratesText()}`,
-      attachments: [{ type: "inline_keyboard", payload: { buttons: await paymentButtonRows(maxUserId) } }],
+      text: `❌ Скачивание в боте доступно только по подписке.\n\nВыберите тариф:\n${await ratesText()}`,
+      attachments: [
+        { type: "inline_keyboard", payload: { buttons: await paymentButtonRows(maxUserId) } },
+      ],
     });
     await completeMaxUpdate(update.key, update.leaseOwner);
     return;
@@ -347,17 +361,21 @@ async function handleUrl(
 }
 
 export function cancelButton(jobId: string): MaxButton[][] {
-  return [[
-    { type: "callback", text: "⏳ Статус", payload: `s:${jobId}` },
-    { type: "callback", text: "Отменить", payload: `c:${jobId}` },
-  ]];
+  return [
+    [
+      { type: "callback", text: "⏳ Статус", payload: `s:${jobId}` },
+      { type: "callback", text: "Отменить", payload: `c:${jobId}` },
+    ],
+  ];
 }
 
 function retryButton(jobId: string): MaxButton[][] {
-  return [[
-    { type: "callback", text: "⏳ Статус", payload: `s:${jobId}` },
-    { type: "callback", text: "Повторить", payload: `r:${jobId}` },
-  ]];
+  return [
+    [
+      { type: "callback", text: "⏳ Статус", payload: `s:${jobId}` },
+      { type: "callback", text: "Повторить", payload: `r:${jobId}` },
+    ],
+  ];
 }
 
 export async function editMaxJobMessage(
@@ -410,20 +428,28 @@ function maxUploadedStages(job: MaxJob): string {
   return `Скачивание и сборка MP4: 100%\nЗагрузка в MAX: 100%${size}`;
 }
 
-function maxMinutesText(minutes: number): string {
-  if (minutes < 1) return "меньше минуты";
-  const value = Math.floor(minutes);
-  const lastTwo = value % 100;
-  if (lastTwo >= 11 && lastTwo <= 14) return `${value} минут`;
-  if (value % 10 === 1) return `${value} минуту`;
-  if (value % 10 >= 2 && value % 10 <= 4) return `${value} минуты`;
-  return `${value} минут`;
+function maxProcessingSeconds(job: MaxJob): number {
+  return job.processingStartedAt
+    ? Math.max(0, Math.floor((Date.now() - job.processingStartedAt) / 1000))
+    : 0;
 }
 
-export function maxProcessingText(job: MaxJob, waitingMinutes: number): string {
+function maxElapsedText(totalSeconds: number): string {
+  const seconds = Math.max(0, Math.floor(totalSeconds));
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const rest = seconds % 60;
+  return hours > 0
+    ? `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(rest).padStart(2, "0")}`
+    : `${String(minutes).padStart(2, "0")}:${String(rest).padStart(2, "0")}`;
+}
+
+export function maxProcessingText(job: MaxJob): string {
   const processingLabel =
     job.deliveryMode === "file" ? "MAX обрабатывает файл…" : "MAX обрабатывает видео…";
-  return `${job.title ?? "Видео RuTube"}${maxDeliveryNotice(job)}\n\n${maxUploadedStages(job)}\n\n${processingLabel}\nОжидание: ${maxMinutesText(waitingMinutes)}\nПроцент этой стадии MAX не предоставляет.\n${maxHeartbeatText()}`;
+  const position = Math.floor(Date.now() / 10_000) % 10;
+  const activityBar = `[${"░".repeat(position)}█${"░".repeat(9 - position)}]`;
+  return `${job.title ?? "Видео RuTube"}${maxDeliveryNotice(job)}\n\n${maxUploadedStages(job)}\n\n${processingLabel}\n${activityBar}\nОжидание: ${maxElapsedText(maxProcessingSeconds(job))}\nТочный процент этой стадии MAX не предоставляет.\n${maxHeartbeatText()}`;
 }
 
 export function maxSendingText(job: MaxJob): string {
@@ -494,12 +520,7 @@ export async function maxCurrentStatusText(
   if (liveProgress && (job.status === "downloading" || job.status === "uploading")) {
     return maxProgressText(job, liveProgress.label, liveProgress.percent);
   }
-  if (job.status === "ready_to_send") {
-    const waitingMinutes = job.processingStartedAt
-      ? Math.max(0, Math.floor((Date.now() - job.processingStartedAt) / 60_000))
-      : 0;
-    return maxProcessingText(job, waitingMinutes);
-  }
+  if (job.status === "ready_to_send") return maxProcessingText(job);
   if (job.status === "sending") return maxSendingText(job);
   const phases: Record<MaxJobStatus, string> = {
     new: "Получаем информацию о видео…",
@@ -603,10 +624,14 @@ async function handleCallback(update: MaxInboxUpdate, controls: MaxWorkerControl
         liveProgress && (job.status === "downloading" || job.status === "uploading")
           ? `${liveProgress.label}: ${Math.round(liveProgress.percent)}%`
           : job.status === "ready_to_send"
-            ? "MAX ещё обрабатывает файл. Процент этой стадии недоступен."
+            ? `MAX ещё обрабатывает файл. Ожидание: ${maxElapsedText(maxProcessingSeconds(job))}.`
             : "Статус обновлён.";
       await answerMaxCallback(context.callbackId, notification);
-      await editMaxJobMessage(job, await maxCurrentStatusText(job, liveProgress), cancelButton(job.id));
+      await editMaxJobMessage(
+        job,
+        await maxCurrentStatusText(job, liveProgress),
+        cancelButton(job.id),
+      );
       await completeMaxUpdate(update.key, update.leaseOwner);
       return;
     }
@@ -724,8 +749,13 @@ export async function handleMaxUpdate(
   } else if (command === "/help") await sendMaxMessage(context.maxUserId, { text: helpText() });
   else if (command === "/rates") {
     await sendMaxMessage(context.maxUserId, {
-      text: `💳 Тарифы SaveTube — общие для сайта и бота:\n\n${ratesText()}`,
-      attachments: [{ type: "inline_keyboard", payload: { buttons: await paymentButtonRows(context.maxUserId) } }],
+      text: `💳 Тарифы SaveTube — общие для сайта и бота:\n\n${await ratesText()}`,
+      attachments: [
+        {
+          type: "inline_keyboard",
+          payload: { buttons: await paymentButtonRows(context.maxUserId) },
+        },
+      ],
     });
   } else if (command === "/status") await handleStart(context.maxUserId, chatId);
   else if (command === "/unlink") {

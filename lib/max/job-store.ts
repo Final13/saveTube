@@ -204,6 +204,15 @@ export async function listMaxQueuedJobsWithMessages(): Promise<MaxJob[]> {
   return rows.map(parseJob);
 }
 
+export async function listMaxProcessingJobsWithMessages(): Promise<MaxJob[]> {
+  await ensureMaxBotSchema();
+  const rows = (await requireMaxDb().query(
+    `SELECT ${JOB_SELECT} FROM ${maxTables().jobs}
+     WHERE status = 'ready_to_send' AND message_id IS NOT NULL ORDER BY created_at LIMIT 100`,
+  )) as Array<Record<string, unknown>>;
+  return rows.map(parseJob);
+}
+
 export async function listMaxSpoolProtectedFiles(): Promise<Set<string>> {
   await ensureMaxBotSchema();
   const rows = (await requireMaxDb().query(
