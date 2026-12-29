@@ -135,24 +135,40 @@ export default function PremiumModal({
       bindEmail = trimmed;
     }
 
+    const webApp = (window as unknown as { WebApp?: { openLink?: (url: string) => void } }).WebApp;
+    const opensInMax = typeof webApp?.openLink === "function";
+    const paymentWindow = opensInMax ? null : window.open("about:blank", "_blank");
+    if (paymentWindow) paymentWindow.opener = null;
+
     setLoading(true);
     try {
       const res = await fetch(`/api/payment?${query}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Ошибка сервера, попробуйте позднее");
-      const webApp = (window as unknown as { WebApp?: { openLink?: (url: string) => void } }).WebApp;
-      let openedInMax = false;
-      if (typeof webApp?.openLink === "function") {
+      if (opensInMax) {
         try {
-          webApp.openLink(String(data.url));
-          openedInMax = true;
-        } catch {}
+          webApp.openLink!(String(data.url));
+        } catch {
+          window.location.assign(String(data.url));
+          return;
+        }
+      } else if (paymentWindow) {
+        paymentWindow.location.replace(String(data.url));
+      } else {
+        window.location.assign(String(data.url));
+        return;
       }
-      if (!openedInMax) window.open(data.url, "_blank");
       setScreen("wait");
       startPolling(data.payment_id, bindEmail);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Ошибка сервера, попробуйте позднее");
+      paymentWindow?.close();
+      setError(
+        e instanceof TypeError
+          ? "Проверьте интернет-соединение и попробуйте ещё раз."
+          : e instanceof Error
+            ? e.message
+            : "Ошибка сервера, попробуйте позднее",
+      );
     } finally {
       setLoading(false);
     }
@@ -199,10 +215,10 @@ export default function PremiumModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 px-4 py-6"
       onClick={(e) => e.target === e.currentTarget && close()}
     >
-      <div className="max-h-[90vh] w-full max-w-md space-y-3 overflow-y-auto rounded-xl bg-white p-6 shadow-xl dark:bg-zinc-900">
+      <div className="max-h-[calc(100dvh-3rem)] w-full max-w-md space-y-3 overflow-y-auto rounded-xl bg-white p-6 shadow-xl dark:bg-zinc-900">
         <div className="flex items-start justify-between">
           <p className="flex items-center gap-2 text-lg font-semibold">
             <SpeedoIcon className="size-10 -mt-1 text-amber-500" /> Ускорить загрузку
@@ -349,7 +365,9 @@ export default function PremiumModal({
 
         {screen === "success" && (
           <div className="space-y-3">
-            <p className="font-semibold text-green-700 dark:text-green-400">Оплата прошла успешно!</p>
+            <p className="font-semibold text-green-700 dark:text-green-400">
+              Оплата прошла успешно!
+            </p>
             <p className="text-sm text-zinc-600 dark:text-zinc-400">
               Теперь Вы можете управлять потоками загрузки. Можете закрыть окно.
             </p>
@@ -415,7 +433,9 @@ export default function PremiumModal({
 
         {screen === "confirm-success" && (
           <div className="space-y-3">
-            <p className="font-semibold text-green-700 dark:text-green-400">Подписка активирована!</p>
+            <p className="font-semibold text-green-700 dark:text-green-400">
+              Подписка активирована!
+            </p>
             <p className="text-sm text-zinc-600 dark:text-zinc-400">
               Теперь Вы можете управлять потоками загрузки. Можете закрыть окно.
             </p>

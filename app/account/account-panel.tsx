@@ -112,7 +112,11 @@ export default function AccountPanel() {
 
   async function handleUnlink() {
     if (unlinking) return;
-    if (!window.confirm("Отвязать способ оплаты? Автопродление будет отключено, подписка продолжит действовать до оплаченной даты.")) {
+    if (
+      !window.confirm(
+        "Отвязать способ оплаты? Автопродление будет отключено, подписка продолжит действовать до оплаченной даты.",
+      )
+    ) {
       return;
     }
     setUnlinking(true);
@@ -219,7 +223,8 @@ export default function AccountPanel() {
               </div>
             ) : (
               <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-                Способ оплаты не привязан. Автопродление появится после оплаты подписки через ЮKassa.
+                Способ оплаты не привязан. Автопродление появится после оплаты подписки через
+                ЮKassa.
               </p>
             )}
           </div>
@@ -227,41 +232,46 @@ export default function AccountPanel() {
           {/* История платежей */}
           <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 p-4">
             <h2 className="font-semibold text-slate-800 dark:text-zinc-100">История платежей</h2>
-            <table className="mt-2 w-full text-sm">
-              <thead>
-                <tr className="text-left text-xs text-zinc-400">
-                  <th className="py-1 pr-4 font-medium">#</th>
-                  <th className="py-1 pr-4 font-medium">Платёж</th>
-                  <th className="py-1 pr-4 font-medium">Сумма</th>
-                  <th className="py-1 pr-4 font-medium">Провайдер</th>
-                  <th className="py-1 pr-4 font-medium">Статус</th>
-                  <th className="py-1 font-medium">Подписка до</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.payments.map((p) => (
-                  <tr key={p.id} className="border-t border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300">
-                    <td className="py-1.5 pr-4 font-mono text-xs">{p.id}</td>
-                    <td className="py-1.5 pr-4">{p.title}</td>
-                    <td className="py-1.5 pr-4">{p.amount} ₽</td>
-                    <td className="py-1.5 pr-4">{providerLabel(p.provider)}</td>
-                    <td
-                      className={`py-1.5 pr-4 ${p.status === 1 ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}`}
+            <div className="mt-2 overflow-x-auto">
+              <table className="w-full min-w-[680px] text-sm">
+                <thead>
+                  <tr className="text-left text-xs text-zinc-400">
+                    <th className="py-1 pr-4 font-medium">#</th>
+                    <th className="py-1 pr-4 font-medium">Платёж</th>
+                    <th className="py-1 pr-4 font-medium">Сумма</th>
+                    <th className="py-1 pr-4 font-medium">Провайдер</th>
+                    <th className="py-1 pr-4 font-medium">Статус</th>
+                    <th className="py-1 font-medium">Подписка до</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.payments.map((p) => (
+                    <tr
+                      key={p.id}
+                      className="border-t border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300"
                     >
-                      {p.status === 1 ? "оплачен" : "ожидает"}
-                    </td>
-                    <td className="py-1.5">{formatDate(p.subscription_until)}</td>
-                  </tr>
-                ))}
-                {data.payments.length === 0 && (
-                  <tr>
-                    <td colSpan={6} className="py-3 text-center text-zinc-400">
-                      Платежей не найдено
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+                      <td className="py-1.5 pr-4 font-mono text-xs">{p.id}</td>
+                      <td className="py-1.5 pr-4">{p.title}</td>
+                      <td className="py-1.5 pr-4">{p.amount} ₽</td>
+                      <td className="py-1.5 pr-4">{providerLabel(p.provider)}</td>
+                      <td
+                        className={`py-1.5 pr-4 ${p.status === 1 ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}`}
+                      >
+                        {p.status === 1 ? "оплачен" : "ожидает"}
+                      </td>
+                      <td className="py-1.5">{formatDate(p.subscription_until)}</td>
+                    </tr>
+                  ))}
+                  {data.payments.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="py-3 text-center text-zinc-400">
+                        Платежей не найдено
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </>
       )}

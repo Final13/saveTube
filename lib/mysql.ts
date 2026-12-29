@@ -1,5 +1,6 @@
 /**
- * Клиент MySQL через serverless-mysql; singleton на процесс.
+ * Клиент MySQL через serverless-mysql; singleton на процесс для обычных запросов.
+ * Транзакции выполняются на отдельных соединениях.
  * Без переменных окружения MYSQL_* возвращает null (платежи/метрики отключены).
  */
 import serverlessMysql from "serverless-mysql";
@@ -12,15 +13,15 @@ const globalForMysql = globalThis as unknown as {
 function isMysqlConfigured(): boolean {
   return Boolean(
     process.env.MYSQL_HOST &&
-      process.env.MYSQL_DATABASE &&
-      process.env.MYSQL_USER &&
-      process.env.MYSQL_PASSWORD,
+    process.env.MYSQL_DATABASE &&
+    process.env.MYSQL_USER &&
+    process.env.MYSQL_PASSWORD,
   );
 }
 
-// Маркер пропатченного клиента: клиенты, созданные до появления авто-переподключения
-// (например, закешированные в globalThis до HMR), считаются потенциально мёртвыми.
+// Маркеры актуальной обвязки: закешированные до HMR клиенты без них пересоздаются.
 const RECONNECT_MARK = "__savetubeReconnect__";
+const TRANSACTION_CONNECTION_MARK = "__savetubeTransactionConnection__";
 
 /** Ошибки мёртвого/оборванного соединения, после которых имеет смысл пересоздать клиент. */
 function isDeadConnectionError(error: Error): boolean {
@@ -31,12 +32,11 @@ function isDeadConnectionError(error: Error): boolean {
   );
 }
 
-/** Создание нового клиента MySQL с настройками из env. */
-function createMysqlClient(): ReturnType<typeof serverlessMysql> {
+function createRawMysqlClient(): ReturnType<typeof serverlessMysql> {
   const portValue = Number(process.env.MYSQL_PORT ?? "3306");
   const port = Number.isFinite(portValue) ? portValue : 3306;
 
-  const client = serverlessMysql({
+  return serverlessMysql({
     config: {
       host: process.env.MYSQL_HOST,
       port,
@@ -47,6 +47,11 @@ function createMysqlClient(): ReturnType<typeof serverlessMysql> {
       connectTimeout: 10000,
     },
   });
+}
+
+/** Создание нового клиента MySQL с настройками из env. */
+function createMysqlClient(): ReturnType<typeof serverlessMysql> {
+  const client = createRawMysqlClient();
 
   // MySQL рвёт простаивающие соединения (wait_timeout, рестарт сервера), а mysql2 сам
   // не переподключается — без этого патча синглтон после обрыва вечно отвечает
@@ -67,7 +72,35 @@ function createMysqlClient(): ReturnType<typeof serverlessMysql> {
     }
   }) as MysqlClient["query"];
   client.query = wrapped;
-  (client as unknown as Record<string, unknown>)[RECONNECT_MARK] = true;
+
+  // serverless-mysql не изолирует параллельные транзакции на одном соединении:
+  // чужой START TRANSACTION/COMMIT может пересечь границы текущей транзакции.
+  client.transaction = () => {
+    const transactionClient = createRawMysqlClient();
+    const transaction = transactionClient.transaction();
+    const api: ReturnType<MysqlClient["transaction"]> = {
+      query(...args: unknown[]) {
+        transaction.query(...args);
+        return api;
+      },
+      rollback(fn: (error: unknown) => void) {
+        transaction.rollback(fn);
+        return api;
+      },
+      async commit<T = unknown>(): Promise<T[]> {
+        try {
+          return await transaction.commit<T>();
+        } finally {
+          transactionClient.quit();
+        }
+      },
+    };
+    return api;
+  };
+
+  const markedClient = client as unknown as Record<string, unknown>;
+  markedClient[RECONNECT_MARK] = true;
+  markedClient[TRANSACTION_CONNECTION_MARK] = true;
   return client;
 }
 
@@ -79,10 +112,8 @@ export function getMysqlClient(): MysqlClient | null {
     return null;
   }
 
-  const cached = globalForMysql.mysqlClient as
-    | (MysqlClient & Record<string, unknown>)
-    | undefined;
-  if (cached && !cached[RECONNECT_MARK]) {
+  const cached = globalForMysql.mysqlClient as (MysqlClient & Record<string, unknown>) | undefined;
+  if (cached && (!cached[RECONNECT_MARK] || !cached[TRANSACTION_CONNECTION_MARK])) {
     globalForMysql.mysqlClient = undefined;
   }
 

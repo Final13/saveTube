@@ -76,12 +76,20 @@ function ensurePaymentsSchema(): Promise<void> {
         [maxTickets],
       )) as unknown[];
       if (maxTicketsExists.length) {
-        await db.query(
-          `UPDATE ${paymentsTable()} AS payment
-           JOIN ${maxTickets} AS ticket ON ticket.payment_id = payment.payment_id
-           SET payment.payment_source = 'max'
-           WHERE payment.payment_source = 'unknown'`,
-        );
+        const pendingBackfill = (await db.query(
+          `SELECT 1 FROM ${maxTickets} AS ticket
+           JOIN ${paymentsTable()} AS payment ON payment.payment_id = ticket.payment_id
+           WHERE payment.payment_source = 'unknown' LIMIT 1`,
+        )) as unknown[];
+        if (pendingBackfill.length) {
+          await db.query(
+            `UPDATE ${paymentsTable()}
+             SET payment_source = 'max'
+             WHERE payment_source = 'unknown' AND payment_id IN (
+               SELECT payment_id FROM ${maxTickets} WHERE payment_id IS NOT NULL
+             ) LIMIT 100`,
+          );
+        }
       }
       // Легаси-таблица от старого бэкенда могла создаться с NOT NULL без дефолта
       // на служебных колонках — INSERT тогда падает в strict mode. Приводим к NULL
