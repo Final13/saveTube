@@ -1,5 +1,6 @@
 import { after } from "next/server";
 import { getRate } from "@/lib/rates";
+import type { YookassaPaymentMethod } from "@/lib/payment-methods";
 import { getPayment, markPaid } from "@/lib/payments-store";
 import { bumpRecurrentStreak, isRecurrentUnlinked, upsertRecurrent } from "@/lib/recurrent-store";
 import { sendPaymentSuccessEmail } from "@/lib/email";
@@ -13,7 +14,10 @@ const API_URL = "https://api.yookassa.ru/v3";
 
 type YookassaShop = "prod" | "test";
 
-function creds(email?: string | null, forceShop?: YookassaShop): { shopId: string; secretKey: string } {
+function creds(
+  email?: string | null,
+  forceShop?: YookassaShop,
+): { shopId: string; secretKey: string } {
   // Два магазина: боевой (YOOKASSA_*) и тестовый (YOOKASSA_TEST_*), как в CanvasKit.
   // Тестовый — на Vercel (VERCEL=1), на dev (NODE_ENV !== production) и для плательщиков
   // из ADMIN_EMAILS даже на проде; остальные на проде (VPS) — боевой.
@@ -25,9 +29,7 @@ function creds(email?: string | null, forceShop?: YookassaShop): { shopId: strin
   const shopId =
     (useTest ? process.env.YOOKASSA_TEST_SHOP_ID : "") || process.env.YOOKASSA_SHOP_ID || "";
   const secretKey =
-    (useTest ? process.env.YOOKASSA_TEST_SECRET_KEY : "") ||
-    process.env.YOOKASSA_SECRET_KEY ||
-    "";
+    (useTest ? process.env.YOOKASSA_TEST_SECRET_KEY : "") || process.env.YOOKASSA_SECRET_KEY || "";
   if (!shopId || !secretKey) {
     throw new Error("Платёжный сервис временно недоступен.");
   }
@@ -55,7 +57,8 @@ async function ykRequest<T>(
   });
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
-    const description = typeof data.description === "string" ? data.description : `HTTP ${res.status}`;
+    const description =
+      typeof data.description === "string" ? data.description : `HTTP ${res.status}`;
     throw new Error(`ЮKassa (HTTP ${res.status}): ${description}`);
   }
   return data as T;
@@ -104,6 +107,7 @@ export async function createRedirectPayment(
     amountRub: number;
     title: string;
     email: string;
+    paymentMethod?: YookassaPaymentMethod;
   },
   opts?: { saveMethod?: boolean; idempotenceKey?: string; accountEmail?: string },
 ): Promise<YookassaPayment> {
@@ -114,6 +118,7 @@ export async function createRedirectPayment(
     {
       amount: { value: input.amountRub.toFixed(2), currency: "RUB" },
       capture: true,
+      ...(input.paymentMethod ? { payment_method_data: { type: input.paymentMethod } } : {}),
       confirmation: { type: "redirect", return_url: `${SITE_URL}/?success` },
       ...(saveMethod ? { save_payment_method: true } : {}),
       description: input.title,
@@ -155,22 +160,43 @@ export async function createRecurrentCharge(input: {
 
 /** Перепроверка статуса напрямую у ЮKassa (вебхуку не доверяем).
  *  email известен — магазин по нему; нет (вебхук) — сначала боевой, при 404 — тестовый. */
-export async function getYookassaPayment(id: string, email?: string | null): Promise<YookassaPayment> {
+export async function getYookassaPayment(
+  id: string,
+  email?: string | null,
+): Promise<YookassaPayment> {
   if (email) {
-    return ykRequest<YookassaPayment>("GET", `/payments/${encodeURIComponent(id)}`, undefined, undefined, {
-      email,
-    });
+    return ykRequest<YookassaPayment>(
+      "GET",
+      `/payments/${encodeURIComponent(id)}`,
+      undefined,
+      undefined,
+      {
+        email,
+      },
+    );
   }
   try {
-    return await ykRequest<YookassaPayment>("GET", `/payments/${encodeURIComponent(id)}`, undefined, undefined, {
-      forceShop: "prod",
-    });
+    return await ykRequest<YookassaPayment>(
+      "GET",
+      `/payments/${encodeURIComponent(id)}`,
+      undefined,
+      undefined,
+      {
+        forceShop: "prod",
+      },
+    );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (!message.includes("404") && !message.includes("doesn't exist")) throw error;
-    return ykRequest<YookassaPayment>("GET", `/payments/${encodeURIComponent(id)}`, undefined, undefined, {
-      forceShop: "test",
-    });
+    return ykRequest<YookassaPayment>(
+      "GET",
+      `/payments/${encodeURIComponent(id)}`,
+      undefined,
+      undefined,
+      {
+        forceShop: "test",
+      },
+    );
   }
 }
 
@@ -262,19 +288,19 @@ export async function activateYookassaPayment(yk: YookassaPayment): Promise<numb
  * Отвязка сохранённого способа оплаты в ЮKassa (best-effort):
  * 404 — метода уже нет, считаем отвязанным; остальные ошибки пробрасываем.
  */
-export async function deletePaymentMethod(paymentMethodId: string, email?: string | null): Promise<void> {
+export async function deletePaymentMethod(
+  paymentMethodId: string,
+  email?: string | null,
+): Promise<void> {
   const { shopId, secretKey } = creds(email);
-  const res = await fetch(
-    `${API_URL}/payment_methods/${encodeURIComponent(paymentMethodId)}`,
-    {
-      method: "DELETE",
-      headers: {
-        Authorization: `Basic ${Buffer.from(`${shopId}:${secretKey}`).toString("base64")}`,
-      },
-      signal: AbortSignal.timeout(15_000),
-      cache: "no-store",
+  const res = await fetch(`${API_URL}/payment_methods/${encodeURIComponent(paymentMethodId)}`, {
+    method: "DELETE",
+    headers: {
+      Authorization: `Basic ${Buffer.from(`${shopId}:${secretKey}`).toString("base64")}`,
     },
-  );
+    signal: AbortSignal.timeout(15_000),
+    cache: "no-store",
+  });
   if (!res.ok && res.status !== 404) {
     throw new Error(`ЮKassa: не удалось отвязать способ оплаты (HTTP ${res.status}).`);
   }

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Ban, Gauge, Loader2, MonitorPlay, MonitorSmartphone, X, Zap } from "lucide-react";
 import { RATES } from "@/lib/rates";
+import type { YookassaPaymentMethod } from "@/lib/payment-methods";
 import type { PaymentProvider } from "@/lib/settings-store";
 import SpeedoIcon from "@/components/speedo-icon";
 
@@ -25,13 +26,16 @@ const BENEFITS = [
   { icon: Zap, text: "Ускорение сразу после оплаты" },
 ];
 
-// Бейджики способов оплаты (файлы в public/payments)
-const PAYMENT_BADGES = [
-  { src: "/payments/card.svg", alt: "Банковская карта" },
-  { src: "/payments/sbp.svg", alt: "СБП" },
-  { src: "/payments/tpay.svg", alt: "T-Pay" },
-  { src: "/payments/sberpay.svg", alt: "SberPay" },
-  { src: "/payments/umoney.svg", alt: "ЮMoney" },
+const PAYMENT_BADGES: Array<{
+  src: string;
+  alt: string;
+  method: YookassaPaymentMethod;
+}> = [
+  { src: "/payments/card.svg", alt: "Банковская карта", method: "bank_card" },
+  { src: "/payments/sbp.svg", alt: "СБП", method: "sbp" },
+  { src: "/payments/tpay.svg", alt: "T-Pay", method: "tinkoff_bank" },
+  { src: "/payments/sberpay.svg", alt: "SberPay", method: "sberbank" },
+  { src: "/payments/umoney.svg", alt: "ЮMoney", method: "yoo_money" },
 ];
 
 type Screen = "default" | "wait" | "success" | "error" | "confirm" | "confirm-success";
@@ -64,6 +68,7 @@ export default function PremiumModal({
   // Компонент перемонтируется по key при каждом открытии — начальные состояния считаем на маунте
   const [screen, setScreen] = useState<Screen>(initialScreen);
   const [rateIndex, setRateIndex] = useState<number>(DEFAULT_RATE_INDEX);
+  const [paymentMethod, setPaymentMethod] = useState<YookassaPaymentMethod>("bank_card");
   // Залогинен — email аккаунта (инпут = «email для чека», дефолт тот же), иначе — device-cookie
   const [email, setEmail] = useState(() => sessionEmail ?? getEmailCookie());
   const [checkEmail, setCheckEmail] = useState("");
@@ -134,6 +139,8 @@ export default function PremiumModal({
       query = `email=${encodeURIComponent(trimmed)}&rate=${rateIndex}`;
       bindEmail = trimmed;
     }
+
+    if (provider === "yookassa") query += `&method=${paymentMethod}`;
 
     const webApp = (window as unknown as { WebApp?: { openLink?: (url: string) => void } }).WebApp;
     const opensInMax = typeof webApp?.openLink === "function";
@@ -300,6 +307,38 @@ export default function PremiumModal({
               </p>
             )}
             {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+            <div
+              className="flex items-center justify-center gap-1.5"
+              role="radiogroup"
+              aria-label="Способ оплаты"
+            >
+              {PAYMENT_BADGES.map((badge) => (
+                <label
+                  key={badge.alt}
+                  className={`min-w-0 max-w-16 flex-1 ${provider === "yookassa" && !loading ? "cursor-pointer" : ""}`}
+                >
+                  <input
+                    type="radio"
+                    name="payment-method"
+                    value={badge.method}
+                    checked={paymentMethod === badge.method}
+                    onChange={() => setPaymentMethod(badge.method)}
+                    disabled={provider !== "yookassa" || loading}
+                    aria-label={badge.alt}
+                    className="peer sr-only"
+                  />
+                  <span
+                    className={`flex h-8 w-full items-center justify-center rounded-md border bg-white px-1.5 transition peer-focus-visible:ring-2 peer-focus-visible:ring-sky-200 peer-disabled:opacity-60 dark:bg-zinc-800 ${
+                      provider === "yookassa" && paymentMethod === badge.method
+                        ? "border-sky-600 ring-1 ring-sky-600 dark:border-sky-500 dark:ring-sky-500"
+                        : "border-zinc-300 dark:border-zinc-700"
+                    } ${provider === "yookassa" && !loading ? "hover:border-sky-500" : ""}`}
+                  >
+                    <img src={badge.src} alt={badge.alt} className="h-5 w-auto" />
+                  </span>
+                </label>
+              ))}
+            </div>
             <button
               onClick={handlePay}
               disabled={loading}
@@ -308,16 +347,6 @@ export default function PremiumModal({
               {loading ? <Loader2 className="size-5 animate-spin" /> : null}
               Оплатить
             </button>
-            <div className="flex items-center justify-center gap-1.5">
-              {PAYMENT_BADGES.map((badge) => (
-                <span
-                  key={badge.alt}
-                  className="flex h-8 w-16 items-center justify-center rounded-md border border-zinc-300 bg-white px-1.5 dark:border-zinc-700 dark:bg-zinc-800"
-                >
-                  <img src={badge.src} alt={badge.alt} className="h-5 w-auto" />
-                </span>
-              ))}
-            </div>
             <button
               onClick={() => {
                 setError(null);

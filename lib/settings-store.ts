@@ -6,7 +6,8 @@ import { getMysqlClient, tablePrefix } from "@/lib/mysql";
 export type PaymentProvider = "tbank" | "yookassa";
 
 const PROVIDER_KEY = "payment_provider";
-const DEFAULT_PROVIDER: PaymentProvider = "tbank";
+const DEFAULT_PROVIDER: PaymentProvider =
+  process.env.NODE_ENV === "production" ? "tbank" : "yookassa";
 
 function settingsTable(): string {
   return `${tablePrefix()}app_settings`;
@@ -53,7 +54,7 @@ async function readPaymentProvider(): Promise<PaymentProvider> {
   }
 }
 
-/** Текущий платёжный провайдер. Без БД или при её зависании — T-Bank по умолчанию. */
+/** Без БД или при её зависании: на production T-Bank, в dev — тестовая ЮKassa. */
 export async function getPaymentProvider(): Promise<PaymentProvider> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<PaymentProvider>((resolve) => {

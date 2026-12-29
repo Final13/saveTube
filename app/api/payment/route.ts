@@ -3,6 +3,7 @@ import { getRate } from "@/lib/rates";
 import { createPayment, setMerchantId } from "@/lib/payments-store";
 import { initPayment } from "@/lib/tbank";
 import { createRedirectPayment } from "@/lib/yookassa";
+import { isYookassaPaymentMethod } from "@/lib/payment-methods";
 import { getPaymentProvider } from "@/lib/settings-store";
 import { getClientIp, rateLimit } from "@/lib/rate-limit";
 import { trackRequest } from "@/lib/metrics";
@@ -30,12 +31,18 @@ async function handleGet(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const rateIndex = Number(searchParams.get("rate"));
+  const paymentMethod = searchParams.get("method");
+  if (paymentMethod !== null && !isYookassaPaymentMethod(paymentMethod)) {
+    return Response.json({ message: "Некорректный способ оплаты." }, { status: 400 });
+  }
   const session = await getSession();
   const internalSecret = process.env.MAX_WEBHOOK_SECRET?.trim();
-  const source = ip.startsWith("max-bot:") && internalSecret &&
-      request.headers.get("x-max-bot-api-secret") === internalSecret
-    ? "max"
-    : "site";
+  const source =
+    ip.startsWith("max-bot:") &&
+    internalSecret &&
+    request.headers.get("x-max-bot-api-secret") === internalSecret
+      ? "max"
+      : "site";
 
   // email — привязка подписки; receiptEmail — кому чек (могут отличаться у залогиненных)
   let email: string;
@@ -116,6 +123,7 @@ async function handleGet(request: Request) {
             amountRub: rate.priceRub,
             title,
             email: receiptEmail,
+            paymentMethod: paymentMethod ?? undefined,
           },
           // Магазин (боевой/тестовый) выбирается по email плательщика, а не чека
           { accountEmail: email },
@@ -126,7 +134,13 @@ async function handleGet(request: Request) {
         const message = error instanceof Error ? error.message : "";
         if (!message.includes("recurring payments")) throw error;
         yk = await createRedirectPayment(
-          { paymentId, amountRub: rate.priceRub, title, email: receiptEmail },
+          {
+            paymentId,
+            amountRub: rate.priceRub,
+            title,
+            email: receiptEmail,
+            paymentMethod: paymentMethod ?? undefined,
+          },
           { saveMethod: false, idempotenceKey: `create-${paymentId}-plain`, accountEmail: email },
         );
       }
