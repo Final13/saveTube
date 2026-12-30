@@ -425,7 +425,7 @@ export async function selectMaxQualityAndCompleteUpdate(
   await requireMaxDb()
     .transaction()
     .query(
-      `UPDATE ${tables.jobs} SET status = 'awaiting_format', selected_quality = ?, progress = 0,
+      `UPDATE ${tables.jobs} SET status = 'queued', selected_quality = ?, progress = 0,
        delivery_mode = 'video', delivery_fallback = 0,
        attempts = 0, available_at = NOW(3), lease_owner = NULL, lease_until = NULL,
        processing_started_at = NULL, last_error = NULL, completed_at = NULL

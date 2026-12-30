@@ -24,7 +24,8 @@ function parseIdentity(row: Record<string, unknown>): MaxIdentity {
     maxUserId: String(row.max_user_id),
     chatId: String(row.chat_id),
     appUserId: row.app_user_id ? String(row.app_user_id) : null,
-    unlinkedAt: row.unlinked_ms === null || row.unlinked_ms === undefined ? null : Number(row.unlinked_ms),
+    unlinkedAt:
+      row.unlinked_ms === null || row.unlinked_ms === undefined ? null : Number(row.unlinked_ms),
   };
 }
 
@@ -62,7 +63,8 @@ export async function createMaxLinkTicket(maxUserId: string, chatId: string): Pr
   const db = requireMaxDb();
   const ticket = crypto.randomBytes(32).toString("base64url");
   const expiresAt = Date.now() + LINK_TICKET_TTL_MS;
-  await db.transaction()
+  await db
+    .transaction()
     .query(
       `UPDATE ${maxTables().linkTickets} SET consumed_at = NOW(3)
        WHERE max_user_id = ? AND consumed_at IS NULL`,
@@ -101,11 +103,14 @@ export async function consumeMaxLinkTicket(
 ): Promise<MaxIdentity> {
   await ensureMaxBotSchema();
   if (!/^[A-Za-z0-9_-]{40,64}$/.test(ticket)) {
-    throw new MaxLinkError("Ссылка привязки недействительна. Запросите новую командой /start в MAX.");
+    throw new MaxLinkError(
+      "Ссылка привязки недействительна. Запросите новую командой /start в MAX.",
+    );
   }
   const db = requireMaxDb();
   let result: MaxIdentity | null = null;
-  await db.transaction()
+  await db
+    .transaction()
     .query(
       `SELECT max_user_id, chat_id, UNIX_TIMESTAMP(expires_at) * 1000 AS expires_ms, consumed_at
        FROM ${maxTables().linkTickets} WHERE ticket_hash = ? FOR UPDATE`,
@@ -132,7 +137,11 @@ export async function consumeMaxLinkTicket(
       if (!result) throw new MaxLinkError("Ссылка привязки недействительна.");
       for (const row of rows) {
         const identity = parseIdentity(row);
-        if (identity.maxUserId === result.maxUserId && identity.appUserId && identity.appUserId !== user.id) {
+        if (
+          identity.maxUserId === result.maxUserId &&
+          identity.appUserId &&
+          identity.appUserId !== user.id
+        ) {
           throw new MaxLinkError("Этот аккаунт MAX уже привязан. Сначала выполните /unlink в MAX.");
         }
         if (identity.appUserId === user.id && identity.maxUserId !== result.maxUserId) {
@@ -166,7 +175,8 @@ export async function linkMaxVerifiedIdentity(input: {
   await ensureMaxBotSchema();
   const db = requireMaxDb();
   let result: MaxIdentity | null = null;
-  await db.transaction()
+  await db
+    .transaction()
     .query(
       `SELECT max_user_id, chat_id, app_user_id FROM ${maxTables().identities}
        WHERE max_user_id = ? OR app_user_id = ? FOR UPDATE`,
@@ -211,10 +221,20 @@ export const linkMaxWebAppIdentity = linkMaxVerifiedIdentity;
 export async function unlinkMaxIdentity(maxUserId: string): Promise<void> {
   await ensureMaxBotSchema();
   const tables = maxTables();
-  await requireMaxDb().transaction()
-    .query(`UPDATE ${tables.identities} SET app_user_id = NULL, unlinked_at = NOW(3) WHERE max_user_id = ?`, [maxUserId])
+  await requireMaxDb()
+    .transaction()
+    .query(
+      `UPDATE ${tables.identities} SET app_user_id = NULL, unlinked_at = NOW(3) WHERE max_user_id = ?`,
+      [maxUserId],
+    )
     .query(
       `UPDATE ${tables.paymentNotifications} SET status = 'cancelled', lease_owner = NULL, lease_until = NULL,
+       processed_at = NOW(3), last_error = 'Аккаунт MAX отвязан.'
+       WHERE max_user_id = ? AND status IN ('pending', 'sending')`,
+      [maxUserId],
+    )
+    .query(
+      `UPDATE ${tables.expiryNotifications} SET status = 'cancelled', lease_owner = NULL, lease_until = NULL,
        processed_at = NOW(3), last_error = 'Аккаунт MAX отвязан.'
        WHERE max_user_id = ? AND status IN ('pending', 'sending')`,
       [maxUserId],

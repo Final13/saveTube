@@ -32,7 +32,8 @@ export async function enqueueMaxUpdate(input: {
   await ensureMaxBotSchema();
   const tables = maxTables();
   let inserted = false;
-  await requireMaxDb().transaction()
+  await requireMaxDb()
+    .transaction()
     .query(
       `INSERT IGNORE INTO ${tables.updates} (update_key, update_type, payload_json)
        VALUES (?, ?, ?)`,
@@ -147,6 +148,11 @@ export async function cleanupMaxHistory(): Promise<void> {
   );
   await db.query(
     `DELETE FROM ${tables.paymentNotifications}
+     WHERE status IN ('sent', 'failed', 'cancelled')
+       AND created_at < NOW(3) - INTERVAL 30 DAY LIMIT 1000`,
+  );
+  await db.query(
+    `DELETE FROM ${tables.expiryNotifications}
      WHERE status IN ('sent', 'failed', 'cancelled')
        AND created_at < NOW(3) - INTERVAL 30 DAY LIMIT 1000`,
   );

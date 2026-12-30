@@ -10,6 +10,7 @@ export function maxTables() {
     linkTickets: `${prefix}max_link_tickets`,
     paymentTickets: `${prefix}max_payment_tickets`,
     paymentNotifications: `${prefix}max_payment_notifications`,
+    expiryNotifications: `${prefix}max_expiry_notifications`,
     updates: `${prefix}max_updates`,
     jobs: `${prefix}max_jobs`,
   };
@@ -156,6 +157,26 @@ export function ensureMaxBotSchema(): Promise<void> {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
       await db.query(`
+        CREATE TABLE IF NOT EXISTS ${tables.expiryNotifications} (
+          email VARCHAR(255) NOT NULL,
+          max_user_id VARCHAR(64) NOT NULL,
+          chat_id VARCHAR(64) NOT NULL,
+          app_user_id CHAR(36) NOT NULL,
+          subscription_until DATETIME(3) NOT NULL,
+          status VARCHAR(16) NOT NULL DEFAULT 'pending',
+          attempts INT UNSIGNED NOT NULL DEFAULT 0,
+          available_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+          lease_owner CHAR(36) NULL,
+          lease_until DATETIME(3) NULL,
+          last_error TEXT NULL,
+          created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+          processed_at DATETIME(3) NULL,
+          PRIMARY KEY (email),
+          KEY idx_max_expiry_notifications_queue (status, available_at, created_at),
+          KEY idx_max_expiry_notifications_lease (status, lease_until)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+      await db.query(`
         CREATE TABLE IF NOT EXISTS ${tables.updates} (
           update_key CHAR(64) NOT NULL,
           update_type VARCHAR(64) NOT NULL,
@@ -253,11 +274,31 @@ export function ensureMaxBotSchema(): Promise<void> {
       ];
       const requiredColumns = [
         ...requiredJobColumns.map((column) => ({ ...column, table: tables.jobs })),
-        { table: tables.identities, name: "referrer", definition: "VARCHAR(16) NULL AFTER app_user_id" },
-        { table: tables.identities, name: "unlinked_at", definition: "DATETIME(3) NULL AFTER referrer" },
-        { table: tables.consentEvents, name: "referrer", definition: "VARCHAR(16) NULL AFTER source" },
-        { table: tables.paymentTickets, name: "payment_id", definition: "BIGINT UNSIGNED NULL AFTER rate_index" },
-        { table: tables.paymentTickets, name: "payment_url", definition: "TEXT NULL AFTER payment_id" },
+        {
+          table: tables.identities,
+          name: "referrer",
+          definition: "VARCHAR(16) NULL AFTER app_user_id",
+        },
+        {
+          table: tables.identities,
+          name: "unlinked_at",
+          definition: "DATETIME(3) NULL AFTER referrer",
+        },
+        {
+          table: tables.consentEvents,
+          name: "referrer",
+          definition: "VARCHAR(16) NULL AFTER source",
+        },
+        {
+          table: tables.paymentTickets,
+          name: "payment_id",
+          definition: "BIGINT UNSIGNED NULL AFTER rate_index",
+        },
+        {
+          table: tables.paymentTickets,
+          name: "payment_url",
+          definition: "TEXT NULL AFTER payment_id",
+        },
       ];
       for (const column of requiredColumns) {
         const existing = (await db.query(

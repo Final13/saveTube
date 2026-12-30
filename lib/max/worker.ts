@@ -64,6 +64,14 @@ import {
   type MaxJobStatus,
 } from "@/lib/max/job-store";
 import { recordDownloadMetric } from "@/lib/download-metrics";
+import { hasActiveSubscription } from "@/lib/payments-store";
+import {
+  claimMaxExpiryNotification,
+  completeMaxExpiryNotification,
+  enqueueMaxExpiryNotifications,
+  maxExpiryNotificationText,
+  retryMaxExpiryNotification,
+} from "@/lib/max/expiry-notifications";
 import {
   claimMaxPaymentNotification,
   completeMaxPaymentNotification,
@@ -116,7 +124,7 @@ class ProgressReporter {
   }
 
   private publish(): void {
-    if (this.stopped) return;
+    if (this.stopped || this.job.status === "new") return;
     const phase = this.phase;
     const job = this.job;
     const { percent, label } = this.snapshot();
@@ -563,6 +571,7 @@ export async function runMaxBotWorker(): Promise<void> {
   const webhookUrl = getMaxWebhookUrl();
   requireMaxDb();
   await ensureMaxBotSchema();
+  await enqueueMaxExpiryNotifications();
   await ensureMaxSpool(config);
   await Promise.all([
     execFileAsync(config.ffmpegBin, ["-version"], { timeout: 15_000 }),
@@ -688,6 +697,30 @@ export async function runMaxBotWorker(): Promise<void> {
           console.error(`MAX payment notification ${notification.paymentId} failed:`, error);
         }
       }
+      for (let count = 0; count < 5 && !stopping; count++) {
+        const owner = crypto.randomUUID();
+        const notification = await claimMaxExpiryNotification(owner);
+        if (!notification) break;
+        let sent = false;
+        try {
+          if (await hasActiveSubscription(notification.email)) {
+            await completeMaxExpiryNotification(notification.email, owner);
+            continue;
+          }
+          await sendMaxMessage(notification.maxUserId, {
+            text: maxExpiryNotificationText(),
+          });
+          sent = true;
+          await completeMaxExpiryNotification(notification.email, owner);
+        } catch (error) {
+          await retryMaxExpiryNotification(
+            notification,
+            error,
+            sent || error instanceof MaxNetworkError,
+          );
+          console.error(`MAX expiry notification ${notification.email} failed:`, error);
+        }
+      }
     } catch (error) {
       console.error("MAX payment notification pump failed:", error);
     } finally {
@@ -701,6 +734,9 @@ export async function runMaxBotWorker(): Promise<void> {
     void pumpPaymentNotifications();
   }, 1_000);
   const maintenance = setInterval(() => {
+    void enqueueMaxExpiryNotifications().catch((error) => {
+      console.error("MAX expiry notifications enqueue failed:", error);
+    });
     void cleanupMaxDeliveredMessages();
     void cleanupMaxHistory().catch(() => {});
     void recoverUncertainMaxSends().catch(() => {});

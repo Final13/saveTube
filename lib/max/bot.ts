@@ -144,8 +144,8 @@ async function sendTermsPrompt(maxUserId: string): Promise<void> {
 
 function helpText(): string {
   return [
-    "Пришлите ссылку на видео RuTube — я предложу качество и формат, скачаю ролик и отправлю его здесь.",
-    "Видео с плеером MAX — до 250 МБ, файл MP4 — до 4 ГБ. Для файлов больше 4 ГБ используйте SaveTube на сайте.",
+    "Пришлите ссылку на видео RuTube — я предложу качество, скачаю ролик и отправлю его здесь.",
+    "До 250 МБ отправлю видео с плеером MAX, больше — автоматически файлом MP4 (до 4 ГБ). Для файлов больше 4 ГБ используйте SaveTube на сайте.",
     "Сообщения с видео и файлами удаляются через 24 часа — сохраните нужное заранее.",
     "",
     "Команды:",
@@ -473,43 +473,63 @@ export function maxAttachmentText(job: MaxJob): string {
 
 export async function prepareMaxJob(job: MaxJob): Promise<void> {
   await assertMaxJobAccess(job);
-  const info = await getVideoInfo(job.videoId);
-  const buttons: MaxButton[][] = info.qualities.map((quality, index) => [
-    {
-      type: "callback",
-      text: `${quality.qualityLabel} — ${quality.description}`,
-      payload: `q:${job.id}:${index}`,
-    },
-  ]);
-  const messageId = await sendMaxMessage(job.maxUserId, {
-    text: [
-      info.metadata.title,
-      info.metadata.duration
-        ? `Длительность: ${Math.floor(info.metadata.duration / 60)}:${String(info.metadata.duration % 60).padStart(2, "0")}`
-        : null,
-      "Выберите качество, затем формат: видео с плеером MAX или файл MP4.",
-    ]
-      .filter(Boolean)
-      .join("\n\n"),
-    attachments: [{ type: "inline_keyboard", payload: { buttons } }],
-  });
-  await updateMaxJob(
-    job.id,
-    {
-      title: info.metadata.title,
-      durationSec: info.metadata.duration,
-      qualities: info.qualities,
-      status: "awaiting_quality",
-      messageId,
-      attempts: 0,
-      lastError: null,
-    },
-    job.leaseOwner ?? undefined,
-  );
-  if (job.leaseOwner) {
-    await releaseMaxJob(job.id, job.leaseOwner).catch((error) => {
-      console.error(`MAX job release failed for ${job.id}:`, error);
+  const messageId = await sendMaxMessage(job.maxUserId, { text: "Проверяю видео" });
+  job.messageId = messageId;
+  await updateMaxJob(job.id, { messageId }, job.leaseOwner ?? undefined);
+  let dots = 0;
+  let editChain: Promise<void> = Promise.resolve();
+  const animation = setInterval(() => {
+    dots = (dots % 3) + 1;
+    const text = `Проверяю видео${".".repeat(dots)}`;
+    editChain = editChain.then(async () => {
+      await editMaxMessage(messageId, {
+        text,
+        notify: false,
+      }).catch(() => {});
     });
+  }, 1000);
+  try {
+    const info = await getVideoInfo(job.videoId);
+    const buttons: MaxButton[][] = info.qualities.map((quality, index) => [
+      {
+        type: "callback",
+        text: `${quality.qualityLabel} — ${quality.description}`,
+        payload: `q:${job.id}:${index}`,
+      },
+    ]);
+    await editMaxMessage(messageId, {
+      text: [
+        info.metadata.title,
+        info.metadata.duration
+          ? `Длительность: ${Math.floor(info.metadata.duration / 60)}:${String(info.metadata.duration % 60).padStart(2, "0")}`
+          : null,
+        "Выберите качество:",
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+      attachments: [{ type: "inline_keyboard", payload: { buttons } }],
+      notify: true,
+    });
+    await updateMaxJob(
+      job.id,
+      {
+        title: info.metadata.title,
+        durationSec: info.metadata.duration,
+        qualities: info.qualities,
+        status: "awaiting_quality",
+        attempts: 0,
+        lastError: null,
+      },
+      job.leaseOwner ?? undefined,
+    );
+    if (job.leaseOwner) {
+      await releaseMaxJob(job.id, job.leaseOwner).catch((error) => {
+        console.error(`MAX job release failed for ${job.id}:`, error);
+      });
+    }
+  } finally {
+    clearInterval(animation);
+    await editChain;
   }
 }
 
@@ -681,26 +701,12 @@ async function handleCallback(update: MaxInboxUpdate, controls: MaxWorkerControl
       context.callbackId,
       `Выбрано ${job.qualities[qualityIndex].qualityLabel}.`,
     );
+    const queuedJob = (await getMaxJob(job.id)) ?? job;
+    const queueInfo = await getMaxJobQueueInfo(queuedJob);
     await editMaxJobMessage(
-      job,
-      `${job.title ?? "Видео RuTube"}\n\nКачество: ${job.qualities[qualityIndex].qualityLabel}\n\nКак отправить?`,
-      [
-        [
-          {
-            type: "callback",
-            text: "Видео в MAX (до 250 МБ)",
-            payload: `d:${job.id}:video`,
-          },
-        ],
-        [
-          {
-            type: "callback",
-            text: "Файл MP4 (до 4 ГБ)",
-            payload: `d:${job.id}:file`,
-          },
-        ],
-        [{ type: "callback", text: "Отменить", payload: `c:${job.id}` }],
-      ],
+      queuedJob,
+      maxProgressText(queuedJob, "Ожидание в очереди", 0, queueInfo ?? undefined),
+      cancelButton(job.id),
     );
   } catch (error) {
     if (error instanceof MaxJobActionError || error instanceof MaxAccessError) {
